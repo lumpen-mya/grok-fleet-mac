@@ -1,7 +1,7 @@
 {
   "name": "grok-fleet-app",
   "productName": "Grok Fleet",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "여러 그록 클라우드 기기를 한곳에서 관리하는 앱",
   "private": true,
   "license": "GPL-3.0-only",
