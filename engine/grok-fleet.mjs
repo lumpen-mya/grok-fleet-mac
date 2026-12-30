@@ -55,10 +55,11 @@ export const saved = () => { try { return JSON.parse(fs.readFileSync(SAVED(), 'u
 // grok and cursor are the machine's own agent (one product now), with the model picked on the web. The others are their makers' command
 // line tools, installed on the machine when missing. Sign-in comes from the machine (a secret or a sign-in done there), never from here.
 const BUILT_IN = new Set(['grok', 'cursor']);
+// npm puts the commands in .local/bin, and on Windows in .local itself
 const npm = p => `npm install -g --no-audit --no-fund --prefix "$HOME/.local" ${p}`;
 const CLI = {
   claude: {
-    install: 'curl -fsSL https://claude.ai/install.sh | bash',
+    install: `case "$(uname -s)" in MINGW*|MSYS*) powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://claude.ai/install.ps1 | iex" ;; *) curl -fsSL https://claude.ai/install.sh | bash ;; esac`,
     login: `if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || env -u ANTHROPIC_API_KEY claude auth status 2>/dev/null </dev/null | grep -q '"loggedIn": true'; then unset ANTHROPIC_API_KEY
 else need "$ANTHROPIC_API_KEY" "내 터미널에서 grok-fleet login claude를 실행합니다. 이미 했으면 웹에서 새 기기를 켭니다(CLAUDE_CODE_OAUTH_TOKEN)."; fi`,
     run: m => `IS_SANDBOX=1 claude -p --dangerously-skip-permissions${m && ` --model ${m}`} < "$P" > "$A"`,
@@ -82,7 +83,7 @@ function aiCommand(job, i) {
   const c = CLI[job.ai], text = shardText(job, i);
   let mark = 'FLEET_PROMPT_END';
   while (text.includes(mark)) mark += '_';
-  return `export PATH="$HOME/.local/bin:$PATH" P="$FLEET_STATE_DIR/prompt.txt" A="$FLEET_OUT_DIR/answer.md"
+  return `export PATH="$HOME/.local/bin:$HOME/.local:$PATH" P="$FLEET_STATE_DIR/prompt.txt" A="$FLEET_OUT_DIR/answer.md"
 need() {
   if [ -z "$1" ]; then echo "FLEET_NEEDS_LOGIN ${job.ai}: $2"; exit 78; fi
   [ "${job.allowPaidModel === true ? 1 : 0}" = 1 ] || { echo "FLEET_NEEDS_LOGIN ${job.ai}: API 키는 쓴 만큼 요금이 나갑니다. 그래도 쓰려면 job.json에 allowPaidModel: true를 적습니다."; exit 78; }
