@@ -12,16 +12,16 @@ const gone = e => e.status === 404 || e.status === 410;
 const hint = n => (/windows|microsoft|powershell/i.test(n) ? 'windows' : /\bmac|darwin|xcode/i.test(n) ? 'mac' : /linux|ubuntu/i.test(n) ? 'linux' : null); // only what the page starts out with; the person picks
 port.once('message', async ({ data: { role, base, key, root, file, fresh } }) => {
   process.env.GROK_FLEET_HOME = root; process.env.GROK_FLEET_POLL_MS ??= '10000'; // someone is watching
-  const E = await import('../engine/grok-fleet.mjs'), U = await import('../engine/ui.mjs');
+  const E = await import('../engine/grok-fleet.mjs'), U = await import('../engine/ui.mjs'), { follow } = await import('./progress.mjs');
   const secret = key ?? E.savedKey(), api = E.client(base ?? undefined, secret);
   if (role === 'run') {
     try { await E.run(E.readJob(file), { api, fresh }); port.postMessage({ done: true }); } catch (e) { port.postMessage({ error: plain(e) }); }
     return setTimeout(() => process.exit(0), 50); // leaving also lets go of the job's lock
   }
   let signing = null; process.on('exit', () => signing?.abort());
-  const state = U.watch({ root, saved: E.saved, api });
+  const state = U.watch({ root, saved: E.saved, api }), live = follow({ base: base ?? process.env.GROK_BUILD_BASE_URL ?? 'https://api.cursor.com', key: secret, root });
   const ops = {
-    state: async () => { const s = await state(); return { ...s, machines: s.machines.map(m => ({ ...m, kind: E.kindOf(m.id) })), limit: { atOnce: E.limit(), most: E.MOST, each: E.EACH } }; },
+    state: async () => { const s = await state(), doing = live.look(s.machines.filter(m => m.now).map(m => ({ machine: m.id, job: m.now.job, piece: m.now.piece, ai: s.jobs.find(j => j.name === m.now.job)?.ai }))); return { ...s, machines: s.machines.map(m => ({ ...m, ...(m.now && { now: { ...m.now, doing: doing.get(m.id) ?? null } }), kind: E.kindOf(m.id) })), limit: { atOnce: E.limit(), most: E.MOST, each: E.EACH } }; },
     setLimit: n => E.setLimit(n),
     check: () => api('GET', '/v1/me').then(() => true),
     web: async () => { const have = new Set(E.saved().map(m => m.id)); return (await E.webMachines(api)).map(a => ({ id: a.id, name: String(a.name ?? '').slice(0, 80), created: a.createdAt, status: a.status, saved: have.has(a.id), kind: E.kindOf(a.id) ?? hint(a.name) })); },

@@ -28,25 +28,30 @@ export async function grok(t, { ms = 300, machines = 2, answer = q => `답: ${q}
     if (req.method === 'DELETE') { if (seen.keep === a.id) return no(403, 'not_allowed'); box.delete(a.id); seen.erased.push(a.id); return send(200, {}); }
     if (p.length === 3) return send(200, { ...a, latestRunId: a.runs.at(-1)?.id });
     if (p[3] === 'artifacts') return p[4] ? send(200, { url: `http://127.0.0.1:${server.address().port}/s3/${encodeURIComponent(u.searchParams.get('path'))}` }) : send(200, { items: a.files });
+    if (p[5] === 'stream') { // what the machine's agent does, as it does it; `Last-Event-ID` goes on from there
+      const r = a.runs.find(x => x.id === p[4]), last = req.headers['last-event-id']; if (!r) return no(404, 'run_not_found'); seen.streams = (seen.streams ?? 0) + 1;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' }); res.flushHeaders(); for (const e of r.feed.slice(last ? Number(last.split('-')[1]) + 1 : 0)) res.write(e); if (r.status !== 'RUNNING') return res.end(); r.open.add(res); res.on('close', () => r.open.delete(res)); return;
+    }
     if (p[5] === 'cancel') { seen.cancels++; const r = a.runs.find(x => x.id === p[4]); r.status = 'CANCELLED'; a.status = 'IDLE'; return send(200, {}); }
     if (req.method === 'POST') {
       if (a.status === 'RUNNING') return no(409, 'agent_busy');
       const text = JSON.parse(body).prompt.text, v = k => text.match(new RegExp(`export ${k}='(.*?)'`))[1], job = v('FLEET_JOB'), shard = Number(v('FLEET_SHARD'));
-      const q = text.match(/3\. Do this task:\n\n([\s\S]*?)\n\n4\. Write/)?.[1] ?? 'command', run = { id: `run-${++seen.posts}`, status: 'RUNNING' }; a.runs.push(run); a.status = 'RUNNING'; sent.push({ machine: a.id, q }); seen.peak = Math.max(seen.peak ?? 0, [...box.values()].filter(x => x.status === 'RUNNING').length);
+      const q = text.match(/3\. Do this task:\n\n([\s\S]*?)\n\n4\. Write/)?.[1] ?? 'command', run = { id: `run-${++seen.posts}`, status: 'RUNNING', feed: [], open: new Set() }; a.runs.push(run); a.status = 'RUNNING'; sent.push({ machine: a.id, q }); seen.peak = Math.max(seen.peak ?? 0, [...box.values()].filter(x => x.status === 'RUNNING').length);
       setTimeout(() => {
         if (run.status !== 'RUNNING') return;
         const dir = `fleet/${job}/shard-${shard}/`, code = exit(q), out = { 'answer.md': answer(q), 'log.txt': 'log', 'result.json': JSON.stringify({ job, shard, tag: v('FLEET_TAG'), exit: code, starts: 1, seconds: 1 }) };
         run.updatedAt = new Date().toISOString(); a.files = Object.keys(out).map(f => ({ path: dir + f, updatedAt: '2020-01-01T00:00:00Z' }));
         for (const [f, x] of Object.entries(out)) files.set(`/s3/${encodeURIComponent(dir + f)}`, x);
-        run.status = 'FINISHED'; a.status = 'IDLE';
+        run.status = 'FINISHED'; a.status = 'IDLE'; tell(a.id, 'status', { status: 'FINISHED' }); for (const o of run.open) o.end();
       }, ms);
       return send(200, { run });
     }
-    const r = a.runs.find(x => x.id === p[4]); return r ? send(200, r) : no(404, 'run_not_found');
+    const r = a.runs.find(x => x.id === p[4]); return r ? send(200, { ...r, feed: undefined, open: undefined }) : no(404, 'run_not_found');
   });
+  const tell = (id, event, data) => { const r = box.get(id).runs.at(-1), e = `id: ${Date.now()}-${r.feed.length}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`; r.feed.push(e); for (const o of r.open) o.write(e); };
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   t?.after(() => { server.closeAllConnections(); server.close(); });
-  return { turnOn, seen, box, asked: () => sent, base: `http://127.0.0.1:${server.address().port}`, stop: () => { server.closeAllConnections(); server.close(); } };
+  return { tell, turnOn, seen, box, asked: () => sent, base: `http://127.0.0.1:${server.address().port}`, stop: () => { server.closeAllConnections(); server.close(); } };
 }
 
 // A Chrome folder like the real one: a Grok sign-in, and a bank's cookie that must stay where it is.

@@ -21,6 +21,7 @@ const errLine = () => { const e = el('p', { className: 'err', hidden: true }); e
 const why = note => (note ?? '').replace(/^종료 코드 (\d+), (\d+)초.*$/s, '실패했어요(종료 코드 $1, $2초).');
 const askAi = j => (j.ask ?? '').replaceAll('{item}', '○○').split('\n')[0].trim();
 const busy = m => BUSY.includes(m.status) || Boolean(m.now?.working);
+const onNow = m => { const d = m?.now?.doing; if (!d) return ''; const n = Math.floor((Date.now() - d.at) / 60_000); return n < 1 ? d.text : `${d.text} · ${n}분째`; }; // what it is on, and for how long
 
 // macOS keeps other apps' data shut until it is switched on in its settings; this opens that page.
 const blocked = t => Boolean(t?.includes('‘파일 및 폴더’')), allow = () => btn('설정 열기', () => call('allowChrome'));
@@ -97,7 +98,7 @@ const told = to => ({ text: `${to.map(m => m.name).join(', ')}에 보냈어요.$
 // What changes while the screens are up is written into the page as it stands: making it anew would drop what is being typed.
 function paint() {
   if (!view) return; strip();
-  for (const p of view.panes) { const box = document.querySelector(`.pane[data-id="${CSS.escape(p.id)}"]`); if (!box) continue; box.querySelector('.how').textContent = p.failed ? '열지 못했어요' : p.loading ? '여는 중' : p.signedOut ? '로그인이 필요해요' : ''; box.querySelector('.hole p').textContent = p.failed ? '화면을 열지 못했어요. 인터넷 연결을 확인하고 새로 고침해 주세요.' : '그록 화면을 열고 있어요.'; }
+  for (const p of view.panes) { const box = document.querySelector(`.pane[data-id="${CSS.escape(p.id)}"]`); if (!box) continue; box.querySelector('.how').textContent = p.failed ? '열지 못했어요' : p.loading ? '여는 중' : p.signedOut ? '로그인이 필요해요' : onNow(state.machines.find(m => m.id === p.id)); box.querySelector('.hole p').textContent = p.failed ? '화면을 열지 못했어요. 인터넷 연결을 확인하고 새로 고침해 주세요.' : '그록 화면을 열고 있어요.'; }
   const what = document.querySelector('.ask textarea'); if (what) {
     const to = sent(), some = view.panes.length > 1 && to.some(p => asking.to.has(p.id)); what.placeholder = some ? `${to.map(p => p.name).join(', ')}에 시킬 일` : to.length > 1 ? `지금 보이는 ${to.length}대에 똑같이 시킬 일` : `${to[0].name}에 시킬 일`;
     document.querySelector('.ask .main').textContent = to.length > 1 ? `${to.length}대에 보내기` : view.panes.length > 1 ? `${to[0].name}에 보내기` : '보내기';
@@ -216,15 +217,15 @@ function machinesPage() {
 
 // ---------- machines and jobs ----------
 function machineCard(m) {
-  const on = busy(m), [text, cls] = on ? ['일하는 중', 'busy'] : STATE[m.status] ?? [m.status ?? '확인 안 됨', ''], screen = el('div', { className: 'screen' }), caret = () => el('span', { className: 'caret' });
-  if (m.now) screen.append(el('p', { className: 'asked' }, m.now.of > 1 ? `${m.now.of}개 중 ${m.now.piece}번째` : '맡은 일'), el('p', { className: 'said' }, m.now.item ?? (askAi(state.jobs.find(j => j.name === m.now.job) ?? {}) || '맡은 일을 하고 있어요'), caret()));
+  const on = busy(m), [text, cls] = on ? ['일하는 중', 'busy'] : STATE[m.status] ?? [m.status ?? '확인 안 됨', ''], screen = el('div', { className: 'screen' }), caret = () => el('span', { className: 'caret' }), now = onNow(m);
+  if (m.now) screen.append(...[el('p', { className: 'asked' }, m.now.of > 1 ? `${m.now.of}개 중 ${m.now.piece}번째` : '맡은 일'), el('p', { className: `said ${now ? 'short' : ''}` }, m.now.item ?? (askAi(state.jobs.find(j => j.name === m.now.job) ?? {}) || '맡은 일을 하고 있어요'), now ? null : caret()), now ? el('p', { className: 'step' }, el('span', {}, now), caret()) : null].filter(Boolean));
   else if (on) screen.append(el('p', { className: 'said' }, '그록 화면에서 시킨 일을 하고 있어요', caret()));
   else if (m.last) screen.append(el('p', { className: 'asked' }, el('span', {}, m.last.item ?? (askAi(state.jobs.find(j => j.name === m.last.job) ?? {}) || m.last.job)), el('time', {}, ago(m.last.at))), el('p', { className: `said ${m.last.wrong ? 'wrong' : ''}` }, (m.last.wrong ? why(m.last.text) : bare(m.last.text)) || '답 없이 끝났어요.'));
   else screen.append(el('p', { className: 'said none' }, '아직 시킨 일이 없어요.'));
   const names = m.can.filter(c => c.ok).map(c => AI[c.ai] ?? c.ai), need = m.can.filter(c => !c.ok).map(c => AI[c.ai] ?? c.ai);
   const card = el('button', { type: 'button', className: `card ${cls}`, data: { key: `m:${m.id}` }, onclick: () => show([m]) }, screen, el('div', { className: 'foot' }, el('span', { className: 'name' }, m.name), el('span', { className: 'go' }, '열기')), el('div', { className: 'state' }, text),
     el('div', { className: 'can' }, names.length ? `${names.join(', ')} 사용 가능` : ' ', ...(need.length ? [names.length ? ' · ' : '', el('span', { className: 'need' }, `${need.join(', ')} 로그인 안 됨`)] : [])));
-  card.setAttribute('aria-label', `${m.name}, ${text}. 화면 열기`);
+  card.setAttribute('aria-label', `${m.name}, ${now || text}. 화면 열기`);
   const dots = el('button', { type: 'button', className: 'dots', title: '이름 바꾸기·빼기·지우기', onclick: () => machineSheet(m) }, '···'); dots.setAttribute('aria-label', `${m.name} 이름 바꾸기·빼기·지우기`);
   const give = cls === 'off' ? null : btn('일 시키기', () => show([m], { type: true }), 'give'); give?.setAttribute('aria-label', `${m.name}에 일 시키기`);
   return el('li', {}, card, give, dots);
@@ -234,10 +235,11 @@ function sum(j) {
   if (done === of) return ['끝남', '']; if (of === 1 && !bad) return [PIECE[j.pieces[0].status], n('running', 'pending') ? 'run' : '']; if (n('running', 'pending')) return [`${of}개 중 ${done}개 끝남`, 'run'];
   return bad ? [bad === of ? '실패' : `${bad}개 실패`, 'bad'] : [`${n('cancelled')}개 취소됨`, ''];
 }
+const stepOf = (j, i) => onNow(state.machines.find(m => m.id === j.pieces[i].machine && m.now?.job === j.name && m.now.piece === i + 1));
 function pieceRow(j, p, i, got) {
   const m = state.machines.find(x => x.id === p.machine), bad = ['failed', 'lost'].includes(p.status), text = got?.text;
   const copy = text ? btn('복사', async () => { await navigator.clipboard.writeText(text); copy.textContent = '복사했어요'; setTimeout(() => { copy.textContent = '복사'; }, 1500); }, 'plain') : null;
-  return el('li', {}, el('div', { className: 'head' }, el('b', {}, p.item ?? (j.pieces.length > 1 ? `${i + 1}번째` : '답')), el('span', {}, m?.name ?? ''), p.status === 'done' ? null : el('span', { className: bad ? 'bad' : p.status === 'running' ? 'run' : '' }, PIECE[p.status] ?? p.status), copy),
+  return el('li', {}, el('div', { className: 'head' }, el('b', {}, p.item ?? (j.pieces.length > 1 ? `${i + 1}번째` : '답')), el('span', {}, m?.name ?? ''), p.status === 'done' ? null : el('span', { className: bad ? 'bad' : p.status === 'running' ? 'run' : '' }, (p.status === 'running' && stepOf(j, i)) || (PIECE[p.status] ?? p.status)), copy),
     bad && p.note ? el('div', { className: 'answer wrong' }, why(p.note)) : null, text ? el('div', { className: `answer ${got.kind === 'log' ? 'log' : 'md'}`, tabIndex: 0 }, got.kind === 'log' ? text : markdown(text)) : null,
     got?.cut ? el('p', { className: 'part' }, `${got.kind === 'log' ? '기록 끝부분만' : '앞부분만'} 보여요. 전체는 ‘받은 파일 보기’에 있어요.`) : null, p.missing ? el('p', { className: 'part' }, `받지 못한 파일: ${p.missing.join(', ')}`) : null);
 }
@@ -248,7 +250,7 @@ function jobRow(j) {
   const fill = () => box.replaceChildren(...j.pieces.map((p, i) => pieceRow(j, p, i, answers.get(key)?.[i])));
   const more = async () => { fill(); if (answers.has(key)) return; try { answers.set(key, await call('answers', j.name)); fill(); } catch {} };
   const stuck = unfinished && !j.working, ai = [j.ai ? AI[j.ai] ?? j.ai : '명령', j.model, j.pieces.length > 1 ? `${j.pieces.length}개로 나눔` : state.machines.find(m => m.id === j.pieces[0]?.machine)?.name].filter(Boolean).join(' · ');
-  const top = el('summary', { data: { key: `j:${j.name}` } }, el('span', { className: 'title' }, askAi(j) || j.name), el('span', { className: `how ${cls}` }, `${text} · ${ago(j.at)}`), el('span', { className: 'what' }, ai), cls === 'run' && j.pieces.length > 1 ? el('span', { className: 'bar', ariaHidden: 'true' }, ...j.pieces.map(p => el('i', { className: p.status }))) : null);
+  const top = el('summary', { data: { key: `j:${j.name}` } }, el('span', { className: 'title' }, askAi(j) || j.name), el('span', { className: `how ${cls}` }, (j.pieces.length === 1 && j.pieces[0].status === 'running' && stepOf(j, 0)) || `${text} · ${ago(j.at)}`), el('span', { className: 'what' }, ai), cls === 'run' && j.pieces.length > 1 ? el('span', { className: 'bar', ariaHidden: 'true' }, ...j.pieces.map(p => el('i', { className: p.status }))) : null);
   const stop = stuck ? el('div', { className: 'stop' }, j.next ? `그록에 다시 연결되면 알아서 이어받아요. 기기는 하던 일을 계속해요.${j.wrong ? ` (${j.wrong})` : ''}` : j.mine ? `답을 받다가 멈췄어요. 기기는 하던 일을 계속해요.${j.wrong ? ` (${j.wrong})` : ''}` : '터미널에서 시킨 일이에요. 같은 명령을 다시 실행하면 이어서 해요.') : null;
   const d = el('details', { open: open.has(j.name) }, top, stop, box, el('div', { className: 'acts' }, stuck && j.mine ? act(j.next ? '지금 이어서 받기' : '이어서 받기', 'resume', 'main') : null, unfinished && j.mine ? act('멈추기', 'cancel') : null, !unfinished && failed && j.mine ? act('못 한 것만 다시', 'retry', 'main') : null, act('받은 파일 보기', 'reveal'), unfinished && j.working ? null : act('기록 지우기', 'trash', 'bad')), err);
   err.className = 'stop';
