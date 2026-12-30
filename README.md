@@ -1,28 +1,28 @@
 <p align="center"><img src="images/icon.png" width="96" alt=""></p>
 <h1 align="center">Grok Fleet</h1>
-<p align="center">여러 그록 클라우드를 한 곳에서 다루는 Mac 앱입니다.<br><a href="https://fleet.lumpen.fyi"><b>fleet.lumpen.fyi에서 받기</b></a></p>
+<p align="center">여러 그록 클라우드를 한곳에서 관리하는 Mac 앱이에요.<br><a href="https://fleet.lumpen.fyi"><b>fleet.lumpen.fyi에서 다운로드</b></a></p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/list-dark.webp">
-  <img src="images/list.webp" alt="Grok Fleet 화면. 그록 기기 세 대가 저마다 다른 일을 맡고 있습니다.">
+  <img src="images/list.webp" alt="Grok Fleet 화면. 그록 기기 세 대가 각자 다른 일을 하고 있어요.">
 </picture>
 
-## 할 수 있는 것
+## 이런 걸 할 수 있어요
 
-- 여러 Mac, 리눅스, Windows 기기가 무엇을 하는지 한 화면에서 봅니다.
-- 기기를 골라 Grok, Claude, Codex, Gemini에게 일을 시키거나 명령을 돌립니다.
-- 기기의 대화와 터미널을 앱 안에서 여섯 대까지 나란히 엽니다.
-- Mac을 덮거나 앱을 꺼도 일은 기기에서 계속되고, 다시 켜면 답을 받아 옵니다.
-- Claude Code와 Codex 대화에서도 그록 기기에 일을 시킵니다.
+- Mac, 리눅스, Windows 기기가 지금 뭘 하는지 한 화면에서 볼 수 있어요.
+- 원하는 기기에서 Grok, Claude, Codex, Gemini에게 일을 시키거나 명령을 실행해요.
+- 그록 대화와 터미널을 앱 안에서 여섯 대까지 나란히 볼 수 있어요.
+- Mac을 덮거나 앱을 꺼도 일은 계속되고, 다시 켜면 답을 받아 와요.
+- Claude Code와 Codex 대화창에서도 그록 기기에 일을 시킬 수 있어요.
 
 ## 필요한 것
 
 - Apple Silicon Mac, macOS 14 이상
-- Grok Premium 이상의 구독과 Grok Build 키(무료와 Plus에는 클라우드 기기가 없습니다)
+- Grok Premium 이상 구독과 Grok Build 키(무료나 Plus로는 클라우드 기기를 쓸 수 없어요)
 
-처음 켜면 앱이 로그인, 키 만들기, 기기 켜기를 순서대로 알려 줍니다.
+처음 켜면 구독부터 키 만들기, 기기 켜기까지 앱이 순서대로 알려 드려요.
 
-## 그록에서 받는 기기
+## 이런 기기를 쓸 수 있어요
 
 | Mac | 리눅스 | Windows |
 |---|---|---|
@@ -30,13 +30,13 @@
 | macOS 26, Apple Silicon | Ubuntu 24.04 | Windows Server 2022 |
 | 6코어, 메모리 10GB, 디스크 105GB | 4코어, 메모리 16GB, 디스크 254GB | 4코어, 메모리 16GB, 디스크 256GB |
 
-모두 합쳐 8대까지 함께 일을 시킵니다. 그중 Mac은 3대, Windows는 2대까지입니다. 화면과 값은 2026년 12월에 직접 찍고 잰 것이며, 그록이 바꿀 수 있습니다.
+최대 8대까지 동시에 일을 시킬 수 있어요. 그중 Mac은 3대, Windows는 2대까지예요. 화면과 사양은 2026년 12월에 직접 찍고 재 본 거라 달라질 수 있어요.
 
 ## 문의
 
-버그와 바라는 점은 [Issues](https://github.com/lumpen-mya/grok-fleet-mac/issues)에 적어 주세요. 키나 토큰은 적지 마세요.
+버그를 발견했거나 바라는 점이 있다면 [Issues](https://github.com/lumpen-mya/grok-fleet-mac/issues)에 남겨 주세요. 키나 토큰은 적지 마세요.
 
-이 저장소는 소개와 문의를 위한 곳이며, 앱의 소스 코드는 들어 있지 않습니다. 마음에 드셨다면 위의 ⭐ Star를 눌러 주세요.
+이 저장소는 소개와 문의를 위한 곳이라 앱 소스 코드는 없어요. 마음에 드셨다면 위의 ⭐ Star를 눌러 주세요!
 
 ## English
 
@@ -44,4 +44,4 @@ Grok Fleet is a Mac app for managing several Grok cloud machines in one place: s
 
 ---
 
-Grok Fleet는 개인이 만든 앱이며 xAI, Cursor, Anthropic, OpenAI, Google과 관계가 없습니다. 제품 이름과 상표는 각 회사의 것입니다.
+Grok Fleet는 개인이 만든 앱이에요. xAI, Cursor, Anthropic, OpenAI, Google과는 관계가 없고, 제품 이름과 상표는 각 회사의 것이에요.
