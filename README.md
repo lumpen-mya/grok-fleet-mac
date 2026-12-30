@@ -18,9 +18,19 @@
 ## 필요한 것
 
 - Apple Silicon Mac, macOS 14 이상
-- 클라우드 기기를 쓸 수 있는 Grok 구독과 Grok Build 키
+- Grok Premium 이상의 구독과 Grok Build 키(무료와 Plus에는 클라우드 기기가 없습니다)
 
 처음 켜면 앱이 로그인, 키 만들기, 기기 켜기를 순서대로 알려 줍니다.
+
+## 그록에서 받는 기기
+
+| Mac | 리눅스 | Windows |
+|---|---|---|
+| ![Mac 바탕화면](images/os-mac.webp) | ![리눅스 바탕화면](images/os-linux.webp) | ![Windows 바탕화면](images/os-windows.webp) |
+| macOS 26, Apple Silicon | Ubuntu 24.04 | Windows Server 2022 |
+| 6코어, 메모리 10GB, 디스크 105GB | 4코어, 메모리 16GB, 디스크 254GB | 4코어, 메모리 16GB, 디스크 256GB |
+
+모두 합쳐 8대까지 함께 일을 시킵니다. 그중 Mac은 3대, Windows는 2대까지입니다. 화면과 값은 2026년 12월에 직접 찍고 잰 것이며, 그록이 바꿀 수 있습니다.
 
 ## 문의
 
@@ -30,7 +40,7 @@
 
 ## English
 
-Grok Fleet is a Mac app for managing several Grok cloud machines in one place: see what each one is doing, give each its own work, and open their screens side by side. It needs an Apple Silicon Mac with macOS 14 or later, a Grok plan with cloud machines, and a Grok Build key. The app is in Korean. Download it at [fleet.lumpen.fyi](https://fleet.lumpen.fyi). This repository is for the introduction and issues only; it does not contain the source code.
+Grok Fleet is a Mac app for managing several Grok cloud machines in one place: see what each one is doing, give each its own work, and open their screens side by side. It needs an Apple Silicon Mac with macOS 14 or later, a Grok Premium plan or higher, and a Grok Build key. The app is in Korean. Download it at [fleet.lumpen.fyi](https://fleet.lumpen.fyi). This repository is for the introduction and issues only; it does not contain the source code.
 
 ---
 
