@@ -9,4 +9,4 @@ body:
     validations: { required: true }
   - type: input
     id: version
-    attributes: { label: 앱 버전과 macOS 버전, placeholder: "예: 0.1.4, macOS 15.2" }
+    attributes: { label: 앱 버전과 macOS 또는 Windows 버전, placeholder: "예: 0.1.8, macOS 15.2 또는 Windows 11" }

@@ -1,0 +1,323 @@
+const { app, autoUpdater, BrowserWindow, WebContentsView, Menu, Notification, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell, utilityProcess } = require('electron');
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { pathToFileURL } = require('node:url');
+const { keyStore } = require('./key.cjs'), { toJob } = require('./job.cjs'), { fromChrome, putIn, landed, HOME, say } = require('./chrome.cjs'), { remote, listen } = require('./remote.cjs'), { find, passingPlace, how: started, CMD } = require('./find.cjs'), { updates } = require('./update.cjs'), { execFile, spawn } = require('node:child_process');
+
+const WIN = process.platform === 'win32', PC = WIN ? 'PC' : 'Mac';
+const QA = !app.isPackaged && process.env.GROK_FLEET_QA === '1'; // tests: the window stays hidden and nothing is opened outside
+const ROOT = process.env.GROK_FLEET_HOME || path.join(os.homedir(), '.grok-fleet'), WEB = (process.env.GROK_FLEET_QA === '1' && !app.isPackaged && process.env.FLEET_TEST_WEB) || 'https://cursor.com/agents';
+const read = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+const NAME = /^[a-z0-9][a-z0-9-]{0,40}$/, MACHINE = /^bc-[0-9a-f-]{36}$/;
+const { soft } = require('./words.cjs'), { stars } = require('./star.cjs');
+const LINKS = { key: 'https://grok.com/dashboard/api-keys', plans: 'https://grok.com/pricing', agents: WEB, claude: 'https://claude.com/product/claude-code', site: 'https://fleet.lumpen.fyi/', star: 'https://github.com/lumpen-mya/grok-fleet-mac' };
+const FEED = app.isPackaged ? `${LINKS.site}${WIN ? 'releases-win.json' : 'releases.json'}` : QA && process.env.FLEET_TEST_FEED;
+
+protocol.registerSchemesAsPrivileged([{ scheme: 'fleet', privileges: { standard: true, secure: true } }]);
+if (!app.requestSingleInstanceLock()) app.quit();
+
+let fresh = null, unlisten = null, win = null, key = null, who = null, watcher = null, sent = '', last = null, quitting = false;
+const views = new Map(); // machine id -> its Grok screen
+const runs = new Map(), wrong = new Map(), tries = new Map(), later = new Map(); // job name -> its helper, what stopped it, how often it was picked up again, when that happens next
+const MINUTE = Number(QA && process.env.GROK_FLEET_MINUTE_MS) || 60_000;
+
+// ---------- helpers ----------
+const fork = () => utilityProcess.fork(path.join(__dirname, 'worker.mjs'), [], { serviceName: 'Grok Fleet Helper', stdio: 'ignore' });
+const start = (w, k = who) => ({ base: k.base ?? (app.isPackaged ? undefined : process.env.GROK_BUILD_BASE_URL), key: k.key, root: ROOT, ...w });
+function watch(k = who) {
+  const p = fork(), waiting = new Map(); let n = 0, dead = false;
+  p.postMessage(start({ role: 'watch' }, k));
+  p.on('message', m => { const w = waiting.get(m.id); if (!w) return; waiting.delete(m.id); m.error ? w.no(Object.assign(new Error(m.error.message), { status: m.error.status })) : w.ok(m.value); });
+  p.on('exit', () => { dead = true; for (const w of waiting.values()) w.no(new Error('잠깐 문제가 생겼어요. 다시 시도해 주세요.')); waiting.clear(); });
+  return { ask: (op, arg) => new Promise((ok, no) => { if (dead) return no(new Error('잠깐 문제가 생겼어요. 다시 시도해 주세요.')); waiting.set(++n, { ok, no }); p.postMessage({ id: n, op, arg }); }), stop: () => p.kill(), get dead() { return dead; } };
+}
+const ask = (op, arg) => { if (!who?.source) throw new Error('먼저 키를 넣어 주세요.'); if (!watcher || watcher.dead) watcher = watch(); return watcher.ask(op, arg); };
+
+async function connect() {
+  watcher?.stop(); watcher = null; who = await key.open(); last = null; sent = '';
+  if (who.source) pickUp();
+  await push();
+}
+const refused = e => e.status === 401 || e.status === 403;
+
+// ---------- jobs ----------
+const jobFile = name => path.join(ROOT, name, 'job.json');
+function run(name, more = {}) {
+  if (runs.has(name)) return;
+  const p = fork(), began = Date.now(); let end = null; p.on('spawn', () => { p.was = p.pid; });
+  quiet(name); runs.set(name, p); wrong.delete(name);
+  p.postMessage(start({ role: 'run', file: jobFile(name), ...more }));
+  p.on('message', m => { end = m; });
+  p.on('exit', () => {
+    letGo(name, p.was); runs.delete(name); if (quitting) return;
+    if (end?.done) { tries.delete(name); finished(name); } else if (end !== 'stopped') {
+      const e = end?.error; wrong.set(name, e?.message ? soft(e.message) : '일을 지켜보던 프로그램이 꺼졌어요.');
+      const n = (Date.now() - began > 5 * MINUTE ? 0 : tries.get(name) ?? 0) + 1; tries.set(name, n);
+      // The cloud goes on by itself, so it is looked at again after a while: for as long as it takes when Grok or the line is down, three times when it is something else.
+      if (e?.passing || (!e?.status && n <= 3)) again(name, Math.min(n, 10) * MINUTE); else tell('일을 이어받지 못했어요', `${wanted(name)}\n${wrong.get(name)}`);
+    }
+    push();
+  });
+  p.stopNow = () => new Promise(done => { end = 'stopped'; p.once('exit', done); p.kill(); });
+  for (const ms of [400, 900, 1600, 3000]) setTimeout(() => push().catch(() => {}), ms); // its record appears a moment later, more so on a busy Mac
+}
+const quiet = name => { clearTimeout(later.get(name)); later.delete(name); };
+function again(name, ms) { quiet(name); later.set(name, setTimeout(() => { later.delete(name); if (wrong.has(name) && who?.source) run(name); }, ms)); }
+// A helper that was cut off (on Windows, every one that is stopped) leaves its lock behind; another program could get its number later.
+const letGo = (name, pid) => { const f = path.join(ROOT, name, 'lock'); try { if (pid && fs.readFileSync(f, 'utf8') === String(pid)) fs.rmSync(f); } catch {} };
+const alive = pid => { try { process.kill(pid, 0); return pid > 0; } catch (e) { return e.code === 'EPERM'; } };
+function unfinished(name) {
+  const s = read(path.join(ROOT, name, 'state.json')); let pid = 0; try { pid = Number(fs.readFileSync(path.join(ROOT, name, 'lock'), 'utf8')); } catch {}
+  return Boolean(s?.shards?.some(x => ['running', 'pending'].includes(x.status))) && !alive(pid);
+}
+function pickUp() { // jobs that were on when the app was closed: the machines kept working, so only the looking starts again
+  let names = []; try { names = fs.readdirSync(ROOT).filter(n => NAME.test(n) && fs.existsSync(jobFile(n))); } catch {}
+  for (const n of names) if (unfinished(n) || unsent(n)) run(n);
+}
+// Closed so soon after 「시작」 that nothing was written about it yet. One from days ago is left alone: nobody expects it to start now.
+const unsent = n => !fs.existsSync(path.join(ROOT, n, 'state.json')) && Date.now() - fs.statSync(jobFile(n)).mtimeMs < 24 * 60 * 60_000;
+const wanted = name => String(read(path.join(ROOT, name, 'state.json'))?.about?.ask ?? name).split('\n')[0].slice(0, 60);
+function tell(title, body) {
+  if (win?.isFocused() || QA || !Notification.isSupported()) return;
+  const n = new Notification({ title, body }); n.on('click', () => { if (win) win.show(); else open(); }); n.show();
+}
+let star = null;
+function finished(name) {
+  const s = read(path.join(ROOT, name, 'state.json')); if (!s) return;
+  const bad = s.shards.filter(x => x.status !== 'done').length; if (!bad) star?.worked(); tell(bad ? `${s.shards.length}개 중 ${bad}개를 끝내지 못했어요` : '시킨 일이 끝났어요', wanted(name));
+}
+
+// ---------- what the page shows ----------
+async function look() {
+  const update = fresh?.state() ?? null; if (!who?.source) return { source: null, broken: Boolean(who?.broken), update };
+  try { last = await ask('state'); } catch (e) { last = { ...(last ?? { machines: [], jobs: [] }), error: e.message, key: !refused(e) }; }
+  const jobs = last.jobs.map(j => ({ ...j, pieces: j.pieces.map(p => p.note ? { ...p, note: soft(p.note) } : p), mine: fs.existsSync(jobFile(j.name)), working: j.working || runs.has(j.name), wrong: wrong.get(j.name) ?? null, next: later.has(j.name) }));
+  return { source: who.source, update, star: Boolean(star?.due() && (QA || win?.isFocused())), machines: last.machines.map(m => m.last?.wrong ? { ...m, last: { ...m.last, text: soft(m.last.text) } } : m), jobs, limit: last.limit ?? null, refused: last.key === false, error: last.key === false ? null : last.error && '그록에서 기기 상태를 가져오지 못했어요. 잠시 뒤에 다시 확인할게요.' };
+}
+let looking = null;
+async function push() {
+  const s = await (looking ??= look().finally(() => { looking = null; })), text = JSON.stringify(s);
+  if (text !== sent && win && !win.isDestroyed()) { sent = text; win.webContents.send('state', s); }
+  return s;
+}
+let clock = null;
+function tick() { clearTimeout(clock); clock = setTimeout(async () => { if (win && !win.isDestroyed() && (win.isVisible() || QA) && !win.isMinimized()) await push().catch(() => {}); tick(); }, runs.size || last?.machines?.some(m => m.status === 'RUNNING') ? 5000 : 20_000); clock.unref?.(); }
+
+// ---------- the machine's own screen ----------
+// A real browser view, apart from the app: its own sign-in, no access to the app, and nothing granted to it.
+function webSession() {
+  const s = session.fromPartition('persist:grok'); if (s.ready) return s; s.ready = true;
+  s.setPermissionRequestHandler((_, what, done) => done(['clipboard-sanitized-write', 'fullscreen'].includes(what)));
+  s.setPermissionCheckHandler((_, what) => ['clipboard-sanitized-write', 'fullscreen'].includes(what));
+  return s;
+}
+const https = u => { try { const { protocol, hostname } = new URL(u); return protocol === 'https:' || (QA && ['localhost', '127.0.0.1'].includes(hostname)); } catch { return false; } };
+const outside = u => { if (https(u) && !QA) shell.openExternal(u); };
+function guard(wc) {
+  wc.on('will-navigate', e => { if (!https(e.url)) e.preventDefault(); });
+  wc.setWindowOpenHandler(({ url, disposition }) => {
+    if (!https(url)) return { action: 'deny' };
+    if (disposition === 'new-window') return { action: 'allow', overrideBrowserWindowOptions: { width: 520, height: 700, parent: win, show: !QA, webPreferences: { session: webSession(), sandbox: true, contextIsolation: true, nodeIntegration: false } } }; // a sign-in window
+    if (new URL(url).hostname === 'cursor.com') wc.loadURL(url).catch(() => {}); else outside(url);
+    return { action: 'deny' };
+  });
+  wc.on('did-create-window', w => guard(w.webContents));
+}
+// Signed in means the page asked for is the one shown: without a sign-in Grok sends every page to its sign-in site.
+const signedOut = v => { try { const h = new URL(v.webContents.getURL()).hostname; return h !== '' && h !== new URL(WEB).hostname; } catch { return false; } };
+const helper = () => (app.isPackaged ? path.join(process.resourcesPath, 'chrome-login') : path.join(__dirname, '../build/native', QA ? 'chrome-login-test' : 'chrome-login'));
+// macOS shuts other apps' data without asking. Choosing the folder in macOS's own window is how the person opens it to this app.
+async function openedByHand(root) {
+  const { canceled, filePaths: [p] } = QA ? { filePaths: [process.env.FLEET_TEST_PICK ?? root] } : await dialog.showOpenDialog(win, { properties: ['openDirectory', 'showHiddenFiles'], defaultPath: root, buttonLabel: '이 폴더 허용', message: '크롬에서 그록 로그인을 가져오려면 이 폴더를 열어야 해요. 폴더를 바꾸지 말고 ‘이 폴더 허용’을 눌러 주세요.' });
+  if (QA && process.env.FLEET_TEST_OPENS) fs.chmodSync(root, 0o755);
+  if (canceled || !p) throw say('NOT_PICKED'); if (p !== root && !root.startsWith(p + '/')) throw say('OTHER_FOLDER');
+}
+async function readChrome() {
+  const from = QA ? { root: process.env.FLEET_TEST_CHROME, env: { FLEET_TEST_PASSWORD: process.env.FLEET_TEST_PASSWORD } } : { root: HOME };
+  try { return await fromChrome(helper(), from); } catch (e) { if (e.code !== 'NO_ACCESS') throw e; }
+  await openedByHand(from.root); return fromChrome(helper(), from);
+}
+async function chromeLogin() {
+  const n = await putIn(webSession().cookies, await readChrome());
+  if (!n) throw new Error('크롬 로그인을 읽지 못했어요. 여기서 직접 로그인해 주세요.');
+  const on = [...views.values()].filter(v => v.shown); for (const v of views.values()) v.webContents.loadURL(v.wanted).catch(() => {});
+  if (!on.length) return true;
+  const good = await landed({ out: () => on.some(signedOut), busy: () => on.some(v => v.webContents.isLoading()) });
+  for (const [m, v] of views) tellView(m, v); if (!good) throw new Error('크롬 로그인을 가져왔는데 그록에서 다시 로그인하라고 해요. 여기서 한 번만 로그인해 주세요.');
+  return true;
+}
+const tellView = (m, v, more = {}) => { if (win && !v.webContents.isDestroyed()) win.webContents.send('view', { id: m, loading: v.webContents.isLoading(), signedOut: signedOut(v), ...more }); };
+const MOST = 6; // screens at once
+function openViews(list) {
+  const want = [...new Set(Array.isArray(list) ? list : [])].slice(0, MOST).map(m => (m === 'agents' ? m : id(m)));
+  for (const m of want.filter(m => !views.has(m))) {
+    const v = new WebContentsView({ webPreferences: { session: webSession(), sandbox: true, contextIsolation: true, nodeIntegration: false } }), wc = v.webContents;
+    v.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#0d0e19' : '#ffffff'); guard(wc); v.setVisible(false);
+    for (const e of ['did-start-loading', 'did-stop-loading', 'did-navigate', 'did-navigate-in-page']) wc.on(e, () => tellView(m, v));
+    wc.on('did-fail-load', (_, code, __, ___, main) => { if (main && code !== -3) tellView(m, v, { loading: false, failed: true }); });
+    v.wanted = m === 'agents' ? WEB : `${WEB}/${m}`; views.set(m, v); win.contentView.addChildView(v); wc.loadURL(v.wanted).catch(() => {});
+  }
+  for (const [m, v] of views) if (!want.includes(m) && views.size > MOST) { win.contentView.removeChildView(v); v.webContents.close(); views.delete(m); } // a few stay open behind, so they come back at once
+  for (const m of want) { const v = views.get(m); if (!v.webContents.isLoading() && signedOut(v)) v.webContents.loadURL(v.wanted).catch(() => {}); tellView(m, v); }
+  if (want.length === 1) views.get(want[0]).webContents.focus();
+}
+function place(list) {
+  const at = new Map((Array.isArray(list) ? list : []).map(b => [b?.id, Object.fromEntries(['x', 'y', 'width', 'height'].map(k => [k, Math.max(0, Math.round(Number(b?.[k]) || 0))]))]));
+  for (const [m, v] of views) { const b = at.get(m); v.shown = Boolean(b?.width && b.height); if (v.shown) v.setBounds(b); v.setVisible(v.shown); }
+}
+
+// ---------- asked by the page ----------
+const id = v => { if (!MACHINE.test(v)) throw new Error('기기 주소가 아니에요.'); return v; }, job = v => { if (!NAME.test(v) || !fs.existsSync(path.join(ROOT, v, 'state.json'))) throw new Error('그런 일을 찾을 수 없어요.'); return v; };
+const sure = async (message, detail, button) => QA || (await dialog.showMessageBox(win, { type: 'question', message, detail, buttons: [button, '취소'], defaultId: 0, cancelId: 1 })).response === 0;
+const change = async f => { const list = await ask('saved'); await ask('remember', f(list)); return push(); };
+const halt = async n => { await runs.get(n)?.stopNow(); quiet(n); wrong.delete(n); await ask('cancel', n); await push(); };
+// Tells Claude Code or Codex about this app, with their own command. Only when the person presses the button.
+const mcpPath = () => path.join(...(app.isPackaged ? [process.resourcesPath] : [__dirname, '../build/native']), WIN ? 'grok-fleet-mcp.exe' : 'grok-fleet-mcp');
+const withPath = PATH => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH')), PATH }); // Windows calls it Path
+async function joinAi(which) {
+  const how = { claude: ['Claude Code', ['mcp', 'add', '--scope', 'user', 'grok-fleet', '--', mcpPath()]], codex: ['Codex', ['mcp', 'add', 'grok-fleet', '--', mcpPath()]] }; if (!Object.hasOwn(how, which)) throw new Error('연결할 수 없는 AI예요.');
+  if (app.isPackaged && passingPlace(app.getPath('exe'))) throw new Error('먼저 앱을 응용 프로그램 폴더로 옮겨 주세요. 지금 위치에서 연결하면 디스크 이미지를 빼는 순간 끊겨요.');
+  const [name, args] = how[which], at = await find(which, QA ? { env: { PATH: process.env.FLEET_TEST_PATH ?? '/nonexistent' }, home: process.env.FLEET_TEST_HOME ?? '/nonexistent', shell: process.env.FLEET_TEST_SHELL ?? '/usr/bin/false', first: [] } : {});
+  if (!at) throw new Error(`이 ${PC}에서 ${name}를 찾지 못했어요.`);
+  const go = a => new Promise(done => { const [f, list, more] = started(at.bin, a); execFile(f, list, { ...more, env: withPath(at.PATH), timeout: 30_000, windowsHide: true }, e => done(!e)); });
+  await go(['mcp', 'remove', ...(which === 'claude' ? ['--scope', 'user'] : []), 'grok-fleet']); if (!await go(args)) throw new Error(`${name}에 연결하지 못했어요. ${name}를 업데이트하고 다시 눌러 주세요.`);
+  return name;
+}
+// Windows lends no hidden terminal to read the token from, so Claude's own sign-in opens in a window the person sees and copies from.
+async function claudeWindow() {
+  const at = await find('claude'); if (!at) throw new Error('NO_CLAUDE'); if (QA) return null;
+  const env = withPath(at.PATH); for (const k of ['GROK_BUILD_API_KEY', 'GROK_BUILD_BASE_URL']) delete env[k];
+  spawn(CMD, ['/d', '/s', '/c', `"start "Claude" cmd.exe /d /k ""${at.bin}" setup-token""`], { env, windowsVerbatimArguments: true, windowsHide: true, stdio: 'ignore' }).on('error', () => {}).unref(); return null;
+}
+// Opened from the disk image it came in: it would be gone when the image is closed.
+async function settleIn() {
+  if (!app.isPackaged || !passingPlace(app.getPath('exe'))) return false;
+  const { response } = await dialog.showMessageBox({ type: 'question', message: 'Grok Fleet를 응용 프로그램 폴더로 옮길까요?', detail: '지금은 다운로드한 디스크 이미지에서 열려 있어요. 옮겨 두면 다음에도 쉽게 찾을 수 있고, 연결한 Claude Code와 Codex도 끊기지 않아요.', buttons: ['옮기고 다시 열기', '나중에'], defaultId: 0, cancelId: 1 });
+  if (response !== 0) return false;
+  try { return app.moveToApplicationsFolder(); } catch { dialog.showErrorBox('옮기지 못했어요', 'Finder에서 Grok Fleet를 응용 프로그램 폴더로 끌어다 놓고 다시 열어 주세요.'); return false; }
+}
+async function showFor(ids) { // asked by another AI: the window comes up to date where it is, not in front
+  if (!win) { open(); await new Promise(r => win.webContents.once('did-finish-load', r)); await new Promise(r => setTimeout(r, 800)); }
+  win.webContents.send('view', { show: ids });
+}
+const OPS = {
+  start: async () => ({ ...(sent ? JSON.parse(sent) : await push()), myaHas: who?.source ? undefined : await key.myaHas() }),
+  setKey: async raw => {
+    const v = String(raw ?? '').replace(/\s/g, ''); if (!/^[\x21-\x7e]{10,4096}$/.test(v)) throw new Error('키가 아닌 것 같아요. 다시 확인해 주세요.');
+    const w = watch({ key: v }); // tried before it is kept
+    try { await w.ask('check'); } catch (e) { throw new Error(refused(e) ? '키가 맞지 않아요. ‘Grok Build key’로 만든 키인지 확인해 주세요.' : `연결되지 않아서 저장하지 않았어요. ${e.message}`); } finally { w.stop(); }
+    await key.save(v); await connect();
+  },
+  useMya: async () => { if (!await key.myaHas()) throw new Error('Mya에서 ‘Grok Build’ 키를 찾지 못했어요.'); key.useMya(); await connect(); await ask('check'); },
+  forgetKey: async () => { if (who?.source === 'file') throw new Error('터미널에서 넣은 키예요. ~/.grok-fleet/key 파일을 지우면 없어져요.'); if (!await sure('지금 키를 이 앱에서 뺄까요?', `${who?.source === 'mya' ? 'Mya에 저장한 키는 그대로 있어요.' : '지운 키는 다시 볼 수 없어서, 새로 만들거나 다시 붙여넣어야 해요.'}${runs.size ? ' 일하는 중인 기기는 하던 일을 계속하지만, 새 키를 넣기 전까지는 답을 받을 수 없어요.' : ''}`, '키 빼기')) return; for (const p of [...runs.values()]) await p.stopNow(); key.forget(); await connect(); },
+  web: () => ask('web'),
+  choose: list => change(have => [...have, ...(Array.isArray(list) ? list : []).filter(m => !have.some(h => h.id === m.id))]),
+  rename: (m, label) => { id(m); return change(have => have.map(h => (h.id === m ? { id: m, label } : h))); },
+  remove: async m => { id(m); if (await sure('이 기기를 목록에서 뺄까요?', '그록에서는 지워지지 않아요. 언제든 다시 추가할 수 있어요.', '목록에서 빼기')) await change(have => have.filter(h => h.id !== m)); },
+  run: async form => {
+    const j = toJob(form, await ask('saved')), first = j.name; for (let n = 2; fs.existsSync(path.join(ROOT, j.name)); n++) j.name = `${first}-${n}`; // two in the same second
+    const dir = path.join(ROOT, j.name); fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(jobFile(j.name), JSON.stringify(j, null, 1), { mode: 0o600, flag: 'wx' });
+    try { await ask('plan', jobFile(j.name)); } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw new Error(e.message.replace(/^job\.json: /, '')); }
+    run(j.name); return j.name;
+  },
+  runEach: async form => { // the same words to every machine picked, one job each
+    const names = [], list = await ask('saved'), on = [...new Set(Array.isArray(form?.machines) ? form.machines : [])].slice(0, 50); if (!on.length) toJob(form, list); for (const m of on) toJob({ ...form, machines: [m] }, list); // all are checked before the first is sent
+    for (const m of on) names.push(await OPS.run({ ...form, machines: [m] })); return names;
+  },
+  setLimit: async n => { await ask('setLimit', Number(n)); await push(); }, // work already waiting sees it the next time it looks
+  cancel: async n => { job(n); if (await sure('이 일을 멈출까요?', '이미 끝난 답은 남고, 하던 일과 남은 일만 멈춰요.', '멈추기')) await halt(n); },
+  joinAi,
+  retry: async n => { job(n); if (!fs.existsSync(jobFile(n))) throw new Error('터미널에서 시킨 일이에요. 터미널에서 다시 실행해 주세요.'); await ask('retry', n); tries.delete(n); run(n); },
+  resume: async n => { job(n); tries.delete(n); run(n); },
+  trash: async n => { job(n); if (runs.has(n)) throw new Error('일하는 중에는 지울 수 없어요. 먼저 멈춰 주세요.'); if (await sure('이 기록을 휴지통으로 옮길까요?', '시킨 말과 답, 받은 파일이 함께 옮겨져요.', '휴지통으로 옮기기')) { quiet(n); wrong.delete(n); await shell.trashItem(path.join(ROOT, n)); await push(); } },
+  answers: n => ask('answers', job(n)),
+  reveal: n => { const d = path.join(ROOT, job(n), 'out'); if (!fs.existsSync(d)) throw new Error('아직 받은 파일이 없어요.'); if (!QA) shell.openPath(d); },
+  login: () => (WIN ? claudeWindow() : ask('login')), stopLogin: () => ask('stopLogin'),
+  secret: (ai, v) => { if (!['claude', 'gemini'].includes(ai)) throw new Error('넣을 수 없는 값이에요.'); return ask('secret', [ai, v]); },
+  open: openViews, place,
+  back: () => { place([]); win.webContents.focus(); push(); },
+  reload: m => { const v = views.get(m); if (v) signedOut(v) ? v.webContents.loadURL(v.wanted).catch(() => {}) : v.webContents.reload(); }, // from the sign-in site, back to the machine
+  chromeLogin,
+  allowChrome: () => { if (!QA) shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders'); },
+  webLogout: async () => { await webSession().clearStorageData(); },
+  outside: m => outside(views.get(m)?.webContents.getURL() || WEB),
+  starShown: () => star.shown(), starGo: () => { star.over(); outside(LINKS.star); },
+  updateLook: () => fresh.look(),
+  updateTake: () => { if (app.isPackaged && passingPlace(app.getPath('exe'))) throw new Error('먼저 앱을 응용 프로그램 폴더로 옮겨 주세요. 그다음에 받을 수 있어요.'); return fresh.take(); },
+  updateApply: () => { quitting = true; try { fresh.apply(); } catch (e) { quitting = false; throw e; } }, // the machines go on; their answers are collected when it opens again
+  link: k => { if (Object.hasOwn(LINKS, k)) outside(LINKS[k]); },
+};
+ipcMain.handle('fleet', async (e, op, ...a) => {
+  if (e.sender !== win?.webContents || !e.senderFrame?.url.startsWith('fleet://ui/') || !Object.hasOwn(OPS, op)) return { error: '허용되지 않은 요청이에요.' };
+  try { return { value: await OPS[op](...a) }; } catch (x) { return { error: soft(x?.message ?? x).slice(0, 400) }; } // a value, because Electron would put its own words around a thrown one
+});
+
+// ---------- new versions ----------
+function watchVersions() {
+  if (!FEED) return;
+  fresh = updates({ version: app.getVersion(), feed: FEED, file: path.join(app.getPath('userData'), 'update.json'), squirrel: QA ? require(process.env.FLEET_TEST_SQUIRREL) : WIN ? require('./win-update.cjs').winUpdater({ dir: path.join(app.getPath('userData'), 'update'), fetch: (u, o) => net.fetch(u, o), quit: () => app.quit() }) : autoUpdater, changed: () => push().catch(() => {}),
+    get: async url => { const r = await net.fetch(url, { credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10_000) }); if (!r.ok) throw new Error(r.status); return r.text(); }, // nothing about this Mac or the person goes along
+    found: n => tell('Grok Fleet 새 버전이 나왔어요', `설정의 ‘업데이트’에서 ${n.version} 버전을 받을 수 있어요.`) });
+  setTimeout(() => fresh.daily(), QA ? 0 : 10_000).unref?.(); setInterval(() => fresh.daily(), 60 * MINUTE).unref?.(); // looked at every hour, so a Mac that sleeps a lot still gets its one look a day
+}
+
+// ---------- window ----------
+const boundsFile = () => path.join(app.getPath('userData'), 'window.json');
+function where() {
+  const b = read(boundsFile()); if (!b) return { width: 1000, height: 760 };
+  const seen = screen.getAllDisplays().some(({ workArea: w }) => Math.min(b.x + b.width, w.x + w.width) - Math.max(b.x, w.x) >= 64 && b.y >= w.y && b.y <= w.y + w.height - 64);
+  return seen ? b : { width: b.width, height: b.height };
+}
+// Windows draws its own three buttons over the strip at the top.
+const buttons = () => ({ color: '#00000000', symbolColor: nativeTheme.shouldUseDarkColors ? '#eceefb' : '#17182b', height: 52 });
+if (WIN) nativeTheme.on('updated', () => { if (win && !win.isDestroyed()) win.setTitleBarOverlay(buttons()); });
+function open() {
+  win = new BrowserWindow({ ...where(), minWidth: 420, minHeight: 480, show: false, title: 'Grok Fleet', titleBarStyle: 'hidden', ...(WIN ? { titleBarOverlay: buttons() } : { trafficLightPosition: { x: 18, y: 18 } }), backgroundColor: nativeTheme.shouldUseDarkColors ? '#0d0e19' : '#f2f3f8',
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: !QA } });
+  let t; const keep = () => { clearTimeout(t); t = setTimeout(() => { if (win && !win.isDestroyed() && !win.isFullScreen()) fs.writeFileSync(boundsFile(), JSON.stringify(win.getNormalBounds())); }, 250); };
+  win.on('resize', keep); win.on('moved', keep); win.on('focus', () => { push().catch(() => {}); });
+  win.on('closed', () => { win = null; for (const v of views.values()) v.webContents.close(); views.clear(); sent = ''; });
+  win.webContents.on('will-navigate', e => e.preventDefault()); win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  if (!QA) win.once('ready-to-show', () => { if (WIN) process.argv.includes('--behind') ? win.minimize() : win.show(); else app.isActive() ? win.show() : win.showInactive(); }); // opened behind another app, it stays behind
+  if (QA && process.env.FLEET_TEST_SEEN) { win.setOpacity(0); win.setFocusable(false); win.setIgnoreMouseEvents(true); win.once('ready-to-show', () => win.showInactive()); } // a window never shown does not lay its views out again; this one cannot be seen or touched
+  win.loadURL('fleet://ui/index.html');
+}
+function menu() {
+  const to = what => () => win?.webContents.send('view', what);
+  if (WIN) return Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: 'Grok Fleet', submenu: [{ label: '일 시키기…', accelerator: 'Ctrl+N', click: to({ compose: true }) }, { label: '설정…', accelerator: 'Ctrl+,', click: to({ settings: true }) }, { role: 'togglefullscreen', label: '전체 화면' }, { role: 'quit', label: '끝내기', accelerator: 'Ctrl+Q' }] }, { role: 'editMenu', label: '편집' }])); // not drawn there: only its keys are used
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { label: 'Grok Fleet', submenu: [{ role: 'about', label: 'Grok Fleet에 관하여' }, { label: '업데이트 확인…', click: () => win?.webContents.send('view', { settings: true, update: true }) }, { type: 'separator' }, { label: '설정…', accelerator: 'Cmd+,', click: () => win?.webContents.send('view', { settings: true }) }, { type: 'separator' }, { role: 'hide', label: '가리기' }, { role: 'hideOthers', label: '다른 앱 가리기' }, { type: 'separator' }, { role: 'quit', label: '끝내기' }] },
+    { label: '일', submenu: [{ label: '일 시키기…', accelerator: 'Cmd+N', click: () => win?.webContents.send('view', { compose: true }) }] },
+    { label: '편집', submenu: [{ role: 'undo', label: '실행 취소' }, { role: 'redo', label: '다시 실행' }, { type: 'separator' }, { role: 'cut', label: '오려두기' }, { role: 'copy', label: '복사' }, { role: 'paste', label: '붙여넣기' }, { role: 'selectAll', label: '모두 선택' }] },
+    { label: '윈도우', submenu: [{ role: 'minimize', label: '최소화' }, { role: 'zoom', label: '확대/축소' }, { role: 'togglefullscreen', label: '전체 화면' }, { role: 'close', label: '닫기' }] },
+  ]));
+}
+app.on('second-instance', (_, argv) => { if (argv.includes('--behind')) return; if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } else open(); });
+app.on('activate', () => { if (app.isReady() && !win) open(); });
+app.on('window-all-closed', () => { if (WIN) app.quit(); }); // on a Mac the app stays, so jobs keep being collected, and the menu quits it. On Windows closed means closed: the machines go on, and it catches up when it opens again
+app.on('before-quit', () => { quitting = true; for (const [n, p] of runs) { p.kill(); if (WIN) letGo(n, p.was); } watcher?.stop(); key?.close(); unlisten?.(); });
+// Windows shows notices only from an app whose Start menu entry carries the app's own name for itself.
+const APP_ID = 'com.lumpenop.grokfleet'; if (WIN) app.setAppUserModelId(APP_ID);
+function nameShortcut() {
+  if (!app.isPackaged) return; const f = path.join(app.getPath('appData'), 'Microsoft/Windows/Start Menu/Programs/Grok Fleet.lnk');
+  try { const l = shell.readShortcutLink(f); if (l.target.toLowerCase() === process.execPath.toLowerCase() && l.appUserModelId !== APP_ID) shell.writeShortcutLink(f, 'update', { ...l, appUserModelId: APP_ID }); } catch {}
+}
+app.whenReady().then(async () => {
+  if (process.argv.includes('--self-test')) { // is the keychain there for this very build? Only a public word is sealed and opened again.
+    let ok = false; try { ok = (await safeStorage.decryptStringAsync(await safeStorage.encryptStringAsync('PUBLIC-SELF-TEST'))).result === 'PUBLIC-SELF-TEST'; } catch {}
+    process.stdout.write(`keychain ${ok ? 'ok' : 'failed'}\n`); return app.exit(ok ? 0 : 1);
+  }
+  if (QA) app.dock?.hide();
+  if (WIN) nameShortcut();
+  if (await settleIn()) return; // it opens again from there
+  powerMonitor.on('resume', () => { for (const n of [...later.keys()]) again(n, 5000); setTimeout(() => fresh?.daily(), 15_000); }); // the line was down because the Mac slept
+  const ui = path.join(__dirname, 'ui');
+  protocol.handle('fleet', async r => {
+    const u = new URL(r.url), f = { '/index.html': 'text/html', '/app.css': 'text/css', '/app.js': 'text/javascript', '/markdown.js': 'text/javascript', '/os-mac.webp': 'image/webp', '/os-linux.webp': 'image/webp', '/os-windows.webp': 'image/webp' }[u.pathname];
+    if (u.hostname !== 'ui' || !f) return new Response('', { status: 404 });
+    return new Response((await net.fetch(pathToFileURL(path.join(ui, u.pathname)).href)).body, { headers: { 'Content-Type': f.startsWith('text/') ? `${f}; charset=utf-8` : f, 'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", 'X-Content-Type-Options': 'nosniff' } });
+  });
+  key = keyStore({ dir: app.getPath('userData'), root: ROOT, safe: safeStorage, ...(QA && { mya: process.env.GROK_FLEET_MYA || '/nonexistent' }) });
+  key.onLost = () => { if (!quitting && who?.source === 'mya') setTimeout(() => connect().catch(() => {}), 1000); };
+  star = stars({ file: path.join(app.getPath('userData'), 'star.json') }); watchVersions(); menu(); open(); await connect(); tick();
+  unlisten = listen(app.getPath('userData'), remote({ root: ROOT, look, run: f => OPS.run(f), stop: halt, retry: n => OPS.retry(n), answers: n => ask('answers', n), show: showFor, state: n => (NAME.test(n) ? read(path.join(ROOT, n, 'state.json')) : null), wrong: n => (later.has(n) ? null : wrong.get(n)), busy: n => runs.has(n) }));
+});

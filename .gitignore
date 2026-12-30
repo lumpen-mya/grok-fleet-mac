@@ -1,0 +1,6 @@
+node_modules/
+.engine-from
+dist/
+dist-win/
+.DS_Store
+build/native/

@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>grok-fleet</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cg fill='%234f46e5'%3E%3Crect x='1' y='1' width='6' height='6' rx='1.5'/%3E%3Crect x='9' y='1' width='6' height='6' rx='1.5'/%3E%3Crect x='1' y='9' width='6' height='6' rx='1.5'/%3E%3Crect x='9' y='9' width='6' height='6' rx='1.5'/%3E%3C/g%3E%3C/svg%3E">
+<style nonce="__NONCE__">
+:root { --bg: #f2f3f8; --card: #fff; --line: #e1e3ee; --text: #17182b; --soft: #5c5f7a; --accent: #4f46e5; --tint: #e9e8fd; --bad: #b3261e; --badtint: #fbe9e7; --ok: #4f46e5; --wait: #cfd2e3; --code: #f2f3f8;
+  --screen: #15162b; --glow: #23254a; --ink: #e6e7ff; --dim: #a0a3cc; --lit: #b9b4ff; --shadow: 0 1px 2px #1a1c3a0d, 0 8px 24px -12px #1a1c3a2e; }
+@media (prefers-color-scheme: dark) { :root { --bg: #0d0e19; --card: #171828; --line: #282a42; --text: #ecedfb; --soft: #a3a6c4; --accent: #aaa5ff; --tint: #26264d; --bad: #ff9d94; --badtint: #3a1f25; --ok: #8f88ff; --wait: #34365a; --code: #0f1020; --screen: #0a0b16; --glow: #1b1c3c; --shadow: none; } }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; letter-spacing: -.005em; word-break: keep-all; overflow-wrap: anywhere; }
+main { max-width: 920px; margin: 0 auto; padding: 36px 24px 80px; }
+h1 { font-size: 27px; line-height: 1.25; letter-spacing: -.025em; font-weight: 750; margin: 0; }
+h2 { font-size: 19px; letter-spacing: -.02em; margin: 48px 0 14px; }
+p { margin: 0; }
+.lead { margin-top: 4px; color: var(--soft); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.note { margin-top: 18px; padding: 12px 16px; border-radius: 12px; color: var(--bad); background: var(--badtint); }
+.machines { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); gap: 16px; margin: 24px 0 0; padding: 0; list-style: none; }
+.machines > li { display: flex; }
+.card { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 8px; border-radius: 20px; background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow); color: inherit; text-decoration: none; transition: transform .18s ease-out, border-color .18s; }
+.card:hover { transform: translateY(-3px); border-color: var(--accent); }
+.screen { flex: 1; min-height: 148px; padding: 14px 16px; border-radius: 13px; background: radial-gradient(120% 90% at 50% 0, var(--glow), var(--screen) 75%); color: var(--ink); }
+.busy .screen { box-shadow: inset 0 0 0 1.5px var(--lit); }
+.asked { color: var(--dim); font-size: 13px; line-height: 1.5; }
+.said { margin-top: 5px; font-size: 14.5px; line-height: 1.55; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.said.none { color: var(--dim); } .said.wrong { color: #ffb3ab; }
+.caret { display: inline-block; width: 8px; height: 1.05em; margin-left: 3px; vertical-align: -.16em; border-radius: 1.5px; background: var(--lit); animation: blink 1.1s steps(2, jump-none) infinite; }
+@keyframes blink { to { opacity: .15; } }
+.foot { display: flex; align-items: baseline; gap: 10px; padding: 12px 8px 0; } .foot .name { min-width: 0; }
+.name { font-weight: 700; font-size: 16px; letter-spacing: -.015em; }
+.state { padding: 0 8px; font-size: 13.5px; color: var(--soft); } .busy .state { color: var(--accent); font-weight: 600; } .off .state { color: var(--bad); }
+.go { margin-left: auto; color: var(--accent); font-size: 14px; font-weight: 600; white-space: nowrap; }
+.can { padding: 0 8px 8px; font-size: 13px; color: var(--soft); } .can .need { color: var(--bad); }
+.add { align-items: center; justify-content: center; gap: 2px; min-height: 148px; text-align: center; background: none; border: 1.5px dashed var(--wait); box-shadow: none; color: var(--soft); font-size: 13.5px; }
+.add b { color: var(--accent); font-size: 15.5px; } .add .plus { font-size: 30px; line-height: 1; font-weight: 300; color: var(--accent); margin-bottom: 6px; }
+.jobs { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.jobs > li { background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); }
+summary { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 2px 16px; padding: 15px 18px; cursor: pointer; list-style: none; border-radius: 16px; }
+summary::-webkit-details-marker { display: none; }
+summary:hover .name { color: var(--accent); }
+.how { font-size: 13.5px; color: var(--soft); text-align: right; white-space: nowrap; } .how.bad { color: var(--bad); } .how.run { color: var(--accent); font-weight: 600; }
+.what { grid-column: 1 / -1; font-size: 13.5px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } details[open] .what { white-space: normal; }
+.bar { grid-column: 1 / -1; display: flex; gap: 4px; margin-top: 9px; }
+.bar i { flex: 1; height: 5px; border-radius: 3px; background: var(--wait); } .bar .done { background: var(--ok); } .bar .failed, .bar .lost { background: var(--bad); }
+.bar .running { background: linear-gradient(90deg, var(--ok) 0 40%, var(--wait) 60%) 100% 0 / 260% 100%; animation: move 1.5s ease-in-out infinite alternate; }
+@keyframes move { to { background-position: 0 0; } }
+.pieces { list-style: none; margin: 0; padding: 2px 18px 18px; display: grid; gap: 18px; }
+.head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: 13.5px; color: var(--soft); }
+.head b { color: var(--text); font-size: 15px; } .head .bad { color: var(--bad); } .head .run { color: var(--accent); }
+.head a { margin-left: auto; color: var(--accent); font-weight: 600; text-decoration: none; white-space: nowrap; } .head a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.answer { margin-top: 6px; padding: 12px 15px; border-radius: 4px 14px 14px 14px; background: var(--tint); white-space: pre-wrap; max-height: 360px; overflow: auto; width: fit-content; max-width: 100%; }
+.answer.log { width: auto; border-radius: 10px; background: var(--code); font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; word-break: normal; }
+.answer.wrong { background: var(--badtint); color: var(--bad); }
+.empty { padding: 22px 20px; color: var(--soft); } .jobs > .empty { box-shadow: none; background: none; border-style: dashed; }
+.more { display: block; margin: 14px auto 0; padding: 9px 18px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--accent); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; } .more:hover { border-color: var(--accent); }
+@media (max-width: 460px) { main { padding: 26px 16px 60px; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } .card:hover { transform: none; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>그록 기기</h1>
+  <p class="lead" id="lead" role="status">불러오는 중입니다.</p>
+  <p class="note" id="note" role="alert" hidden></p>
+  <ul class="machines" id="machines"></ul>
+  <h2>시킨 일과 답</h2>
+  <ul class="jobs" id="jobs"></ul>
+  <button class="more" id="more" type="button" hidden></button>
+</main>
+<script nonce="__NONCE__">
+const $ = id => document.getElementById(id);
+// Everything shown comes from machines and files, so it only ever becomes text, never markup.
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter(k => k != null)); return n; };
+const AI = { grok: 'Grok', cursor: 'Cursor', claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
+const PIECE = { pending: '기다리는 중', running: '도는 중', done: '끝남', failed: '실패', lost: '끊김', cancelled: '취소됨' };
+const BUSY = ['CREATING', 'RUNNING', 'WAITING_FOR_BACKGROUND_WORK'];
+const STATE = { IDLE: ['쉬는 중', ''], ARCHIVED: ['보관됨', 'off'], GONE: ['없어짐', 'off'], UNKNOWN: ['확인 못 함', ''] };
+const ago = t => { const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? '방금' : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.floor(m / 60)}시간 전` : `${Math.floor(m / 1440)}일 전`; };
+const link = (url, text, cls = '') => el('a', { href: url, target: '_blank', rel: 'noopener', className: cls }, text);
+const FEW = 5; // older jobs wait behind a button
+const open = new Set(), answers = new Map(); let data = null, shown = '', failed = false, held = false, all = false;
+const working = m => { const now = m.now, busy = BUSY.includes(m.status) || now?.working; return { now, busy }; };
+
+function machineCard(m) {
+  const { now, busy } = working(m), [text, cls] = busy ? ['일하는 중', 'busy'] : STATE[m.status] ?? [m.status ?? '확인 못 함', ''], last = m.last;
+  const screen = el('div', { className: 'screen' });
+  if (now) screen.append(el('p', { className: 'asked' }, `${now.job} · ${now.piece}/${now.of}`), el('p', { className: 'said' }, now.item ?? '맡은 일을 하고 있습니다', el('span', { className: 'caret' })));
+  else if (busy) screen.append(el('p', { className: 'said' }, '웹에서 시킨 일을 하고 있습니다', el('span', { className: 'caret' })));
+  else if (last) screen.append(el('p', { className: 'asked' }, `${last.item ?? last.job} · ${ago(last.at)}`), el('p', { className: `said ${last.wrong ? 'wrong' : ''}` }, last.text || '답 없이 끝났습니다.'));
+  else screen.append(el('p', { className: 'said none' }, '아직 시킨 일이 없습니다.'));
+  const names = m.can.filter(c => c.ok).map(c => AI[c.ai] ?? c.ai), need = m.can.filter(c => !c.ok).map(c => AI[c.ai] ?? c.ai);
+  const card = link(m.url, '', `card ${cls}`); card.dataset.key = `m:${m.id}`; card.setAttribute('aria-label', `${m.name}, ${text}. 새 탭에서 열기`);
+  card.append(screen, el('div', { className: 'foot' }, el('span', { className: 'name' }, m.name), el('span', { className: 'go' }, '열기 ↗')), el('div', { className: 'state' }, text),
+    el('div', { className: 'can' }, names.length ? `${names.join(', ')} 됨` : '', ...(need.length ? [' · ', el('span', { className: 'need' }, `${need.join(', ')} 안 됨`)] : [])));
+  return el('li', {}, card);
+}
+function addCard() {
+  const c = link('https://cursor.com/agents', '', 'card add'); c.append(el('span', { className: 'plus', ariaHidden: 'true' }, '+'), el('b', {}, '새 기기 켜기'));
+  c.append(el('span', {}, data.machines.length ? '웹에서 켠 뒤 저장합니다' : '켠 뒤 터미널에서 grok-fleet setup'));
+  return el('li', {}, c);
+}
+function sum(j) {
+  const n = s => j.pieces.filter(p => s.includes(p.status)).length, of = j.pieces.length, done = n(['done']), bad = n(['failed', 'lost']), run = n(['running', 'pending']), off = n(['cancelled']);
+  if (done === of) return ['끝남', ''];
+  if (run) return [`${of}개 중 ${done}개 끝남`, 'run'];
+  return bad ? [bad === of ? '실패' : `${bad}개 실패`, 'bad'] : [`${off}개 취소됨`, ''];
+}
+function pieceRow(j, p, i, got) {
+  const m = data.machines.find(x => x.id === p.machine), bad = ['failed', 'lost'].includes(p.status);
+  return el('li', {}, el('div', { className: 'head' }, el('b', {}, p.item ?? (j.pieces.length > 1 ? `${i + 1}번째` : '답')), el('span', {}, m?.name ?? ''), p.status === 'done' ? null : el('span', { className: bad ? 'bad' : p.status === 'running' ? 'run' : '' }, PIECE[p.status] ?? p.status),
+    m ? link(m.url, '열기 ↗') : null),
+    bad && p.note ? el('div', { className: 'answer wrong' }, p.note) : null,
+    got?.text ? el('div', { className: `answer ${got.kind === 'log' ? 'log' : ''}`, tabIndex: 0 }, got.text) : null);
+}
+function jobRow(j) {
+  const [text, cls] = sum(j), box = el('ul', { className: 'pieces' }), key = `${j.name}@${j.at}`;
+  const fill = () => box.replaceChildren(...j.pieces.map((p, i) => pieceRow(j, p, i, answers.get(key)?.[i])));
+  const more = async () => { fill(); if (answers.has(key)) return; try { answers.set(key, await get(`/api/job?name=${encodeURIComponent(j.name)}`)); fill(); } catch {} };
+  const stuck = !j.working && j.pieces.some(p => ['running', 'pending'].includes(p.status));
+  const what = stuck ? '결과를 받던 명령이 꺼져 있습니다. 같은 명령을 다시 실행하면 이어집니다.' : [j.ai ? AI[j.ai] ?? j.ai : null, j.ask?.replaceAll('{item}', '○○')].filter(Boolean).join(' · ');
+  const top = el('summary', {}, el('span', { className: 'name' }, j.name), el('span', { className: `how ${cls}` }, `${text} · ${ago(j.at)}`), what ? el('span', { className: 'what' }, what) : null,
+    cls === 'run' ? el('span', { className: 'bar', ariaHidden: 'true' }, ...j.pieces.map(p => el('i', { className: p.status }))) : null);
+  top.dataset.key = `j:${j.name}`;
+  const d = el('details', { open: open.has(j.name) }, top, box);
+  d.addEventListener('toggle', () => { if (d.open) { open.add(j.name); more(); } else open.delete(j.name); });
+  if (d.open) more();
+  return el('li', {}, d);
+}
+function render(force) {
+  const note = failed ? '화면이 grok-fleet과 끊겼습니다. 터미널에서 grok-fleet ui를 다시 실행합니다.' : data?.error;
+  $('note').hidden = !note; if ($('note').textContent !== (note ?? '')) $('note').textContent = note ?? '';
+  if (!data) { if (failed) $('lead').textContent = ''; return; }
+  const same = JSON.stringify(data) + Math.floor(Date.now() / 60000);
+  if (!force && (same === shown || held || String(getSelection()).length)) return; // nothing new, or the person is pressing or selecting something
+  shown = same;
+  const at = document.activeElement?.dataset?.key, total = data.machines.length, on = data.machines.filter(m => working(m).busy).length;
+  const lead = !total ? '아직 저장한 기기가 없습니다.' : on ? (on === total ? (total === 1 ? '일하고 있습니다.' : `${total}대 모두 일하고 있습니다.`) : `${total}대 중 ${on}대가 일하고 있습니다.`) : total === 1 ? '지금은 쉬고 있습니다.' : `${total}대 모두 쉬고 있습니다.`;
+  if ($('lead').textContent !== lead) $('lead').textContent = lead;
+  $('machines').replaceChildren(...data.machines.map(machineCard), addCard());
+  $('jobs').replaceChildren(...(data.jobs.length ? data.jobs.slice(0, all ? undefined : FEW).map(jobRow) : [el('li', { className: 'empty' }, '아직 시킨 일이 없습니다. 쓰는 AI에게 「그록에 나눠서 돌려 줘」라고 말합니다.')]));
+  $('more').hidden = data.jobs.length <= FEW; $('more').textContent = all ? '최근 것만 보기' : `지난 일 ${data.jobs.length - FEW}개 더 보기`;
+  if (at) document.querySelector(`[data-key="${CSS.escape(at)}"]`)?.focus();
+}
+$('more').addEventListener('click', () => { all = !all; render(true); });
+const get = async p => { const r = await fetch(p); if (!r.ok) throw new Error(r.status); return r.json(); };
+let timer;
+async function tick() {
+  clearTimeout(timer);
+  if (document.hidden && data) return; // the first look is taken even in a tab behind another
+  try { data = await get('/api/state'); failed = false; } catch { failed = true; }
+  render();
+  clearTimeout(timer); timer = setTimeout(tick, data?.jobs.some(j => j.working) ? 5000 : 20000);
+}
+document.addEventListener('pointerdown', () => { held = true; });
+for (const e of ['pointerup', 'pointercancel']) document.addEventListener(e, () => { held = false; setTimeout(() => render(), 300); });
+document.addEventListener('visibilitychange', tick); tick();
+</script>
+</body>
+</html>

@@ -38,11 +38,43 @@ Windows에서 처음 열 때 ‘Windows의 PC 보호’ 창이 뜰 수 있어요
 
 버그를 발견했거나 바라는 점이 있다면 [Issues](https://github.com/lumpen-mya/grok-fleet-mac/issues)에 남겨 주세요. 키나 토큰은 적지 마세요.
 
-이 저장소는 소개와 문의를 위한 곳이라 앱 소스 코드는 없어요. 마음에 드셨다면 위의 ⭐ Star를 눌러 주세요!
+마음에 드셨다면 위의 ⭐ Star를 눌러 주세요!
+
+## 코드로 직접 실행하기
+
+앱만 쓰실 거라면 [fleet.lumpen.fyi](https://fleet.lumpen.fyi)에서 받는 게 가장 쉬워요. 코드로 실행하려면 Node.js 22 이상이 필요해요.
+
+```sh
+npm ci
+npm start
+```
+
+- 크롬에서 로그인 가져오기와 Claude Code·Codex 연결까지 쓰려면 `node scripts/native.mjs`를 한 번 실행해 주세요. Mac에서는 Xcode 명령줄 도구가, Windows에서는 Go가 필요해요. 크롬에서 가져오기는 서명된 앱에서만 돼요.
+- 테스트는 `npm test`로 돌려요. 진짜 그록에는 연결하지 않고, 테스트용 가짜 서버만 써요.
+- Mac 설치 파일은 `npm run pack`으로 만들어요. 본인의 Apple Developer ID가 필요해요. Windows 설치 파일은 Mac에서 `npm run pack-win`으로 만들고, Go와 makensis가 필요해요.
+
+| 폴더 | 내용 |
+|---|---|
+| `src/` | 앱(Electron). 화면은 `src/ui/`에 있어요 |
+| `engine/` | 그록 기기에 일을 보내고 답을 받아 오는 부분 |
+| `native/` | 크롬 로그인 가져오기(Swift), Claude Code·Codex 연결(Swift, Go) |
+| `scripts/`, `test/` | 설치 파일 만들기, 테스트 |
+
+고치고 싶은 게 있다면 먼저 [Issues](https://github.com/lumpen-mya/grok-fleet-mac/issues)에 적어 주세요. 바로 Pull Request를 보내셔도 돼요. 보내 주신 코드에도 같은 GPL-3.0이 적용돼요.
+
+## 라이선스
+
+Copyright (C) 2026 lumpen-mya
+
+코드는 [GNU GPL 3.0](LICENSE)으로 공개해요. 누구나 쓰고 고칠 수 있지만, 고친 버전을 배포할 때는 그 코드도 같은 조건으로 공개해야 해요. 보증은 없어요.
+
+Grok Fleet라는 이름과 앱 아이콘은 이 라이선스에 들어 있지 않아요. 고친 버전을 배포할 때는 다른 이름과 아이콘을 써 주세요. 화면 사진에 나오는 macOS, Ubuntu, Windows, Grok 등의 디자인과 상표는 각 회사의 것이에요.
 
 ## English
 
-Grok Fleet is a Mac and Windows app for managing several Grok cloud machines in one place: see what each one is doing, give each its own work, and open their screens side by side. It needs an Apple Silicon Mac with macOS 14 or later or a 64-bit (x64) Windows 10 or 11 PC, a Grok Premium plan or higher, and a Grok Build key. The Windows installer is not code-signed yet, so Windows may warn you the first time you open it. The app is in Korean. Download it at [fleet.lumpen.fyi](https://fleet.lumpen.fyi). This repository is for the introduction and issues only; it does not contain the source code.
+Grok Fleet is a Mac and Windows app for managing several Grok cloud machines in one place: see what each one is doing, give each its own work, and open their screens side by side. It needs an Apple Silicon Mac with macOS 14 or later or a 64-bit (x64) Windows 10 or 11 PC, a Grok Premium plan or higher, and a Grok Build key. The Windows installer is not code-signed yet, so Windows may warn you the first time you open it. The app is in Korean. Download it at [fleet.lumpen.fyi](https://fleet.lumpen.fyi). To run it from source, use Node.js 22 or later: `npm ci`, then `npm start`.
+
+The code is licensed under the [GNU GPL 3.0](LICENSE) only, without any warranty. The name Grok Fleet and the app icon are not covered by that license: please use a different name and icon for a modified version you distribute.
 
 ---
 
