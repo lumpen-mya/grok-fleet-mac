@@ -17,6 +17,6 @@ test('the app shows it over the list only, and remembers the answer', async t =>
   const put = o => fs.writeFileSync(file, JSON.stringify(o)); put({ since: 1, jobs: 5 }); a = await launch(t, { dir, base: g.base });
   await a.says('잘 쓰고 계신가요?'); assert.equal(read().times, 1); await a.press('다음에 할게요'); assert.equal(await a.js("return document.getElementById('sheet').open"), false); await a.quit();
   a = await launch(t, { dir, base: g.base }); await a.says('그록 기기'); await wait(2500); assert.equal(await a.js("return document.getElementById('sheet').open"), false); await a.quit();
-  put({ since: 1, jobs: 5 }); a = await launch(t, { dir, base: g.base }); await a.says('그록 기기'); await a.press('일 시키기'); await a.fill('dialog textarea', '쓰던 글'); await wait(2500); assert.equal(await a.js("return document.querySelector('dialog textarea')?.value"), '쓰던 글', 'never over what the person is doing'); assert.ok(!read().times);
+  put({ since: 1, jobs: 5 }); a = await launch(t, { dir, base: g.base }); await a.says('그록 기기'); await a.js('compose()'); await a.fill('dialog textarea', '쓰던 글'); await wait(2500); assert.equal(await a.js("return document.querySelector('dialog textarea')?.value"), '쓰던 글', 'never over what the person is doing'); assert.ok(!read().times);
   await a.press('닫기'); await a.js("dispatchEvent(new Event('focus'))"); await a.says('잘 쓰고 계신가요?'); await a.press('별 누르러 가기'); await wait(200); assert.equal(read().over, true); assert.deepEqual(a.errors, []);
 });

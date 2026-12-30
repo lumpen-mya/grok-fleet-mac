@@ -6,7 +6,7 @@ import path from 'node:path';
 import { grok, launch, M, ready, tmp, wait } from './drive.mjs';
 test('machines at once: four to begin with and never more than three Macs, the person can change it, and what waits is still done', async t => {
   const g = await grok(t, { machines: 6, ms: 900 }), a = await launch(t, { dir: tmp(t), base: g.base }); await ready(t, a, 6);
-  const all = async lines => { g.seen.peak = 0; const from = g.seen.posts; await a.press('일 시키기'); await a.fill('dialog textarea[aria-label="시킬 일"]', '확인해 줘'); await a.press('한 가지 일을 여러 대에 나누기'); await a.says('나눌 목록을 한 줄에'); await a.fill('dialog textarea[aria-label="나눌 목록"]', lines.join('\n')); const says = await a.js("return document.querySelector('dialog .say').textContent"); await a.press('시작');
+  const all = async lines => { g.seen.peak = 0; const from = g.seen.posts; await a.js('compose()'); await a.fill('dialog textarea[aria-label="시킬 일"]', '확인해 줘'); await a.press('한 가지 일을 여러 대에 나누기'); await a.says('나눌 목록을 한 줄에'); await a.fill('dialog textarea[aria-label="나눌 목록"]', lines.join('\n')); const says = await a.js("return document.querySelector('dialog .say').textContent"); await a.press('시작');
     for (let i = 0; i < 200 && g.seen.posts < from + lines.length; i++) await wait(100); await a.says(`${lines.length}대 모두 쉬고`, 20_000); return { says, peak: g.seen.peak, posts: g.seen.posts - from }; };
   const six = n => [1, 2, 3, 4, 5, 6].map(i => `${n}-${i}`);
   assert.deepEqual(await all(six('가')), { says: '6개로 나눠서 6대가 해요. 한 번에 3대씩 일하고, 나머지는 차례를 기다려요.', peak: 3, posts: 6 }); // all six are Macs

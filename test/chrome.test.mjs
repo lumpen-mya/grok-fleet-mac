@@ -34,7 +34,7 @@ test('after the sign-in came over: passing through the sign-in site is not a fai
   const dir = tmp(t), g = await grok(t, { machines: 1 }), a = await launch(t, { dir, base: g.base, env: { ...await chrome(dir), FLEET_TEST_WEB: `http://localhost:${web.address().port}/agents` } }); await ready(t, a, 1);
   await a.js("document.querySelector('.card').click()"); await a.says('로그인이 필요해요');
   await a.press('크롬 로그인 가져오기'); await a.says('그록에서 다시 로그인하라고 해요'); mode = 'in'; await a.js("document.querySelector('[aria-label=\"새로 고침\"]').click()"); await wait(1500); // reloads the sign-in page itself
-  await a.press('← 목록'); await a.js("document.querySelector('.card').click()"); await wait(1200); for (const end = Date.now() + 15_000; Date.now() < end && /다시 로그인|로그인이 필요/.test(await a.text()); await wait(150)); assert.ok(!/다시 로그인|로그인이 필요/.test(await a.text()));
+  await a.press('시킨 일'); await a.js("document.querySelector('.card').click()"); await wait(1200); for (const end = Date.now() + 15_000; Date.now() < end && /다시 로그인|로그인이 필요/.test(await a.text()); await wait(150)); assert.ok(!/다시 로그인|로그인이 필요/.test(await a.text()));
   mode = 'pass'; await a.js("document.querySelector('[aria-label=\"새로 고침\"]').click()"); await a.says('로그인이 필요해요'); await a.press('크롬 로그인 가져오기');
   for (const end = Date.now() + 25_000; Date.now() < end; await wait(150)) { const now = await a.text(); assert.ok(!now.includes('다시 로그인하라고'), now); if (!now.includes('가져오는 중') && !now.includes('로그인이 필요')) break; }
   assert.ok(!/다시 로그인|로그인이 필요|가져오는 중/.test(await a.text())); assert.deepEqual(a.errors, []);

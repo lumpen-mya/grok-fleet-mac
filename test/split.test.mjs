@@ -17,12 +17,12 @@ test('machines side by side: each gets its own part of the window, chips add and
   const chip = n => a.js(`document.querySelectorAll('.chip')[${n}].click()`); await chip(3); const three = await fits(3); assert.ok(three[2][1] > three[0][1] * 1.9, 'the last one fills the row'); await chip(2); const two = await fits(2); assert.equal(two[0][4], two[1][4]);
   await a.fill('.ask textarea', '버전을 알려 줘'); await chip(2); await fits(3); assert.equal(await a.js("return document.querySelector('.ask textarea').value"), '버전을 알려 줘'); await chip(2); await fits(2); // what is typed stays
   await a.press('보내기'); await a.says('에 보냈어요'); for (let i = 0; i < 60 && g.seen.posts < 2; i++) await wait(50); await wait(400); assert.equal(g.seen.posts, 2); assert.deepEqual(g.asked().map(x => x.machine).sort(), [M(1), M(2)]); assert.equal(await a.js("return document.querySelector('.ask textarea').value"), '');
-  await chip(1); await fits(1); await a.press('← 목록'); await a.says('시킨 일과 답'); await a.says(/^끝남 · /m); assert.equal((await a.js("return document.querySelectorAll('.jobs > li').length")), 2); assert.deepEqual(a.errors, []);
+  await chip(1); await fits(1); await a.press('시킨 일'); await a.says('시킨 일과 답'); await a.says(/^끝남 · /m); assert.equal((await a.js("return document.querySelectorAll('.jobs > li').length")), 2); assert.deepEqual(a.errors, []);
 });
 test('a machine taken off the list or deleted on Grok leaves the screen by itself; one opened for a look before adding it stays', async t => {
   const web = await site(t), g = await grok(t, { machines: 5 }), a = await launch(t, { dir: tmp(t), base: g.base, env: { FLEET_TEST_WEB: web } });
   await a.says('Grok 키를 넣어 주세요'); await a.fill('input[type=password]', 'PUBLIC-TEST-KEY-0123456789'); await a.press('다음'); await a.says('Run uname -a (5)');
-  await a.js("document.querySelectorAll('.list input[type=checkbox]').forEach((b, i) => { b.checked = i < 4; })"); await a.press('이 기기 쓰기'); await a.says('4대 모두 쉬고');
+  await a.js("document.querySelectorAll('.list input[type=checkbox]').forEach((b, i) => { b.checked = i < 4; }); document.querySelectorAll('.list select').forEach(s => { s.value = 'mac'; })"); await a.press('이 기기 쓰기'); await a.says('4대 모두 쉬고');
   const file = path.join(a.root, 'machines.json'), saved = JSON.parse(fs.readFileSync(file)), ids = saved.map(m => m.id), five = [1, 2, 3, 4, 5].map(M).find(m => !ids.includes(m));
   const look = () => a.js(`await fleet.rename(${JSON.stringify(ids[3])}, 'mac')`); // the app looks every 20 seconds or when its window comes forward; this has it look now. What Grok said is kept for 5 seconds
   const panes = () => a.js("return [...document.querySelectorAll('.pane')].map(p => [p.dataset.id, p.querySelector('b').textContent])"), until = async (n, why) => { for (let i = 0; i < 120; i++) { if (i % 10 === 9) await look(); const p = await panes(); if (p.length === n) return p; await wait(100); } assert.fail(`${why}: ${JSON.stringify(await panes())}`); };

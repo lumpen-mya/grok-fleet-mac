@@ -13,7 +13,7 @@ test('first start: a wrong key is refused, the right one is sealed, machines are
   if (!WIN) assert.equal(fs.statSync(path.join(a.data, 'key.bin')).mode & 0o777, 0o600); assert.deepEqual(holds(dir, GOOD), [], 'the key is nowhere in plain text'); assert.ok(!(await a.js('return document.documentElement.outerHTML')).includes(GOOD));
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(a.root, 'machines.json'))).map(m => m.label), ['mac', 'mac']);
 
-  await a.press('일 시키기'); await a.fill('dialog textarea', '이 파일의 버그를 찾아 줘'); await a.says('mac 1에서 해요'); await a.press('한 가지 일을 여러 대에 나누기'); await a.says('나눌 목록을 한 줄에 하나씩'); await a.fill('dialog textarea[aria-label="나눌 목록"]', 'a.ts\nb.ts\nc.ts\nc.ts\n'); await a.says('3개로 나눠서 2대가 해요'); await a.press('시작');
+  await a.js('compose()'); await a.fill('dialog textarea', '이 파일의 버그를 찾아 줘'); await a.says('mac 1에서 해요'); await a.press('한 가지 일을 여러 대에 나누기'); await a.says('나눌 목록을 한 줄에 하나씩'); await a.fill('dialog textarea[aria-label="나눌 목록"]', 'a.ts\nb.ts\nc.ts\nc.ts\n'); await a.says('3개로 나눠서 2대가 해요'); await a.press('시작');
   await a.says('이 파일의 버그를 찾아 줘'); await a.says(/끝남 · 방금/); await a.says('답: 이 파일의 버그를 찾아 줘\n\n이번에 맡은 것: c.ts');
   assert.equal(g.seen.posts, 3); const [name] = fs.readdirSync(a.root).filter(n => n.startsWith('app-')); if (!WIN) assert.equal(fs.statSync(path.join(a.root, name, 'job.json')).mode & 0o777, 0o600);
   assert.ok(!fs.existsSync(path.join(a.root, name, 'lock')), 'the job lets go of its lock');
@@ -22,10 +22,10 @@ test('first start: a wrong key is refused, the right one is sealed, machines are
 
 test('closing the app in the middle: the next start goes on from there and sends nothing twice; stopping and trying again', async t => {
   let bad = true; const g = await grok(t, { ms: 2500, exit: () => (bad ? 1 : 0) }), dir = tmp(t); let a = await launch(t, { dir, base: g.base }); await ready(t, a);
-  await a.press('일 시키기'); await a.fill('dialog textarea', '오래 걸리는 일'); await a.press('시작'); await a.says(/^하는 중 · |^기다리는 중 · /m); for (let n = 0; n < 50 && !g.seen.posts; n++) await wait(50); await a.quit();
+  await a.js('compose()'); await a.fill('dialog textarea', '오래 걸리는 일'); await a.press('시작'); await a.says(/^하는 중 · |^기다리는 중 · /m); for (let n = 0; n < 50 && !g.seen.posts; n++) await wait(50); await a.quit();
   a = await launch(t, { dir, base: g.base }); await a.says('오래 걸리는 일'); await a.says(/실패 · /); assert.equal(g.seen.posts, 1);
   bad = false; await a.js("document.querySelector('.jobs summary').click()"); await a.press('못 한 것만 다시'); await a.says(/^끝남 · /m); assert.equal(g.seen.posts, 2);
-  await a.press('일 시키기'); await a.fill('dialog textarea', '멈출 일'); await a.press('시작'); await a.says('멈출 일'); for (let n = 0; n < 50 && g.seen.posts < 3; n++) await wait(50); await wait(300); await a.press('멈추기'); await a.says('취소됨 · '); assert.equal(g.seen.cancels, 1);
+  await a.js('compose()'); await a.fill('dialog textarea', '멈출 일'); await a.press('시작'); await a.says('멈출 일'); for (let n = 0; n < 50 && g.seen.posts < 3; n++) await wait(50); await wait(300); await a.press('멈추기'); await a.says('취소됨 · '); assert.equal(g.seen.cancels, 1);
   assert.deepEqual(a.errors, []);
 });
 
@@ -50,15 +50,15 @@ test('settings: a Claude sign-in goes straight to the secrets and never shows; t
 
 test('sending a job: one free machine to begin with, another by one press, and more than one means the same job on each; a different job on each machine at the same time', async t => {
   const g = await grok(t, { machines: 3, ms: 2500 }), a = await launch(t, { dir: tmp(t), base: g.base }); await ready(t, a, 3); const on = () => a.js("return [...document.querySelectorAll('dialog .chips [aria-pressed=true]')].map(b => b.firstChild.textContent)"), pick = n => a.js(`document.querySelectorAll('dialog .chips button')[${n}].click()`), sent = async n => { for (let i = 0; i < 80 && g.seen.posts < n; i++) await wait(50); assert.equal(g.seen.posts, n); };
-  await a.press('일 시키기'); assert.deepEqual(await on(), ['mac 1']); await pick(1); assert.deepEqual(await on(), ['mac 2']); await a.says('mac 2에서 해요'); await a.fill('dialog textarea', '시험을 돌려 줘'); await a.press('시작'); await sent(1); await a.says('Grok · mac 2');
-  await a.press('일 시키기'); assert.deepEqual(await on(), ['mac 1']); await a.fill('dialog textarea', '문서를 고쳐 줘'); await a.press('시작'); await sent(2); assert.deepEqual(g.asked().map(x => x.machine), [M(2), M(1)]); await a.says('2대가 일하고');
-  await a.press('일 시키기'); assert.deepEqual(await on(), ['mac 3'], 'the free one'); await pick(0); await pick(1); await pick(2); await a.says('3대가 같은 일을 각각 해요'); await a.fill('dialog textarea', '버전을 알려 줘'); await a.press('시작'); await sent(5); assert.equal(await a.js("return document.querySelectorAll('.jobs > li').length"), 5);
-  await a.press('일 시키기'); await a.press('명령 실행하기'); assert.ok(!(await a.text()).includes('{i}는 몇 번째')); await a.press('한 가지 일을 여러 대에 나누기'); await a.says('2개로 나눠서 2대가 해요'); assert.equal((await on()).length, 3); await a.press('한 가지 일을 여러 대에 나누기'); await a.says('에서 해요'); assert.equal((await on()).length, 1); assert.deepEqual(a.errors, []);
+  await a.js('compose()'); assert.deepEqual(await on(), ['mac 1']); await pick(1); assert.deepEqual(await on(), ['mac 2']); await a.says('mac 2에서 해요'); await a.fill('dialog textarea', '시험을 돌려 줘'); await a.press('시작'); await sent(1); await a.says('Grok · mac 2');
+  await a.js('compose()'); assert.deepEqual(await on(), ['mac 1']); await a.fill('dialog textarea', '문서를 고쳐 줘'); await a.press('시작'); await sent(2); assert.deepEqual(g.asked().map(x => x.machine), [M(2), M(1)]); await a.says('2대가 일하고');
+  await a.js('compose()'); assert.deepEqual(await on(), ['mac 3'], 'the free one'); await pick(0); await pick(1); await pick(2); await a.says('3대가 같은 일을 각각 해요'); await a.fill('dialog textarea', '버전을 알려 줘'); await a.press('시작'); await sent(5); assert.equal(await a.js("return document.querySelectorAll('.jobs > li').length"), 5);
+  await a.js('compose()'); await a.press('명령 실행하기'); assert.ok(!(await a.text()).includes('{i}는 몇 번째')); await a.press('한 가지 일을 여러 대에 나누기'); await a.says('2개로 나눠서 2대가 해요'); assert.equal((await on()).length, 3); await a.press('한 가지 일을 여러 대에 나누기'); await a.says('에서 해요'); assert.equal((await on()).length, 1); assert.deepEqual(a.errors, []);
 });
 
 test('the list with long work: every card keeps its size, the preview is the sentences of the answer, and a card sends work to its own machine', async t => {
   const long = '## 결과\n\n| 단계 | 결과 |\n|---|---|\n| `npm ci` | 됨 |\n\n```\nCODE\n```\n\n모두 **됩니다**. 고칠 곳은 하나입니다.'; const g = await grok(t, { machines: 3, answer: () => long }), a = await launch(t, { dir: tmp(t), base: g.base }); await ready(t, a, 3);
-  const give = n => a.js(`document.querySelectorAll('.machines .give')[${n}].click()`); await give(1); await a.says('mac 2에서 해요'); await a.press('닫기'); await a.press('일 시키기'); await a.says('mac 1에서 해요'); await a.press('닫기'); await give(2); await a.says('mac 3에서 해요'); await a.fill('dialog textarea', '아주 긴 부탁입니다. '.repeat(40)); await a.press('시작'); await a.says('모두 됩니다. 고칠 곳은 하나입니다.'); assert.equal(g.asked()[0].machine, M(3));
+  const give = n => a.js(`compose('${M(n + 1)}')`); await give(1); await a.says('mac 2에서 해요'); await a.press('닫기'); await a.js('compose()'); await a.says('mac 1에서 해요'); await a.press('닫기'); await give(2); await a.says('mac 3에서 해요'); await a.fill('dialog textarea', '아주 긴 부탁입니다. '.repeat(40)); await a.press('시작'); await a.says('모두 됩니다. 고칠 곳은 하나입니다.'); assert.equal(g.asked()[0].machine, M(3));
   const said = await a.js("return document.querySelectorAll('.machines .said')[2].textContent"); assert.equal(said, '모두 됩니다. 고칠 곳은 하나입니다.'); const sizes = await a.js("return [...document.querySelectorAll('.machines .card:not(.add)')].map(c => Math.round(c.getBoundingClientRect().height))"); assert.equal(new Set(sizes).size, 1); assert.ok(sizes[0] < 330, String(sizes));
   for (const w of [420, 1000]) { await a.cdp('Emulation.setDeviceMetricsOverride', { width: w, height: 760, deviceScaleFactor: 1, mobile: false }); await wait(200); assert.ok(await a.js("return [...document.querySelectorAll('.machines li')].every(li => { const s = [...li.querySelectorAll('.can, .give, .dots')].map(x => x.getBoundingClientRect()); return s.length < 3 || (s[0].bottom - 54 <= s[1].top && s[1].right < s[2].left); })"), `nothing overlaps at ${w}`); }
   assert.deepEqual(a.errors, []);

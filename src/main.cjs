@@ -86,11 +86,14 @@ function finished(name) {
 }
 
 // ---------- what the page shows ----------
+// The order the person dragged them into. It is kept apart from the list itself, whose own order gives the numbers: mac 3 stays mac 3 wherever it is put.
+const orderFile = () => path.join(app.getPath('userData'), 'order.json');
+const inOrder = list => { const ids = read(orderFile()), at = m => { const i = Array.isArray(ids) ? ids.indexOf(m.id) : -1; return i < 0 ? Infinity : i; }; return [...list].sort((a, b) => { const [x, y] = [at(a), at(b)]; return x === y ? 0 : x - y; }); };
 async function look() {
   const update = fresh?.state() ?? null; if (!who?.source) return { source: null, broken: Boolean(who?.broken), update };
   try { last = await ask('state'); } catch (e) { last = { ...(last ?? { machines: [], jobs: [] }), error: e.message, key: !refused(e) }; }
-  const jobs = last.jobs.map(j => ({ ...j, pieces: j.pieces.map(p => p.note ? { ...p, note: soft(p.note) } : p), mine: fs.existsSync(jobFile(j.name)), working: j.working || runs.has(j.name), wrong: wrong.get(j.name) ?? null, next: later.has(j.name) }));
-  return { source: who.source, update, star: Boolean(star?.due() && (QA || win?.isFocused())), machines: last.machines.map(m => m.last?.wrong ? { ...m, last: { ...m.last, text: soft(m.last.text) } } : m), jobs, limit: last.limit ?? null, refused: last.key === false, error: last.key === false ? null : last.error && '그록에서 기기 상태를 가져오지 못했어요. 잠시 뒤에 다시 확인할게요.' };
+  const jobs = last.jobs.map(j => ({ ...j, pieces: j.pieces.map(p => p.note ? { ...p, note: soft(p.note) } : p), mine: fs.existsSync(jobFile(j.name)), working: j.working || runs.has(j.name), on: j.working || runs.has(j.name) ? read(jobFile(j.name))?.machines ?? [] : [], wrong: wrong.get(j.name) ?? null, next: later.has(j.name) }));
+  const shown = read(shownFile()); return { source: who.source, home: !(QA && process.env.FLEET_TEST_START === 'list'), shown: Array.isArray(shown) ? shown : [], update, star: Boolean(star?.due() && (QA || win?.isFocused())), machines: inOrder(last.machines).map(m => m.last?.wrong ? { ...m, last: { ...m.last, text: soft(m.last.text) } } : m), jobs, limit: last.limit ?? null, refused: last.key === false, error: last.key === false ? null : last.error && '그록에서 기기 상태를 가져오지 못했어요. 잠시 뒤에 다시 확인할게요.' };
 }
 let looking = null;
 async function push() {
@@ -146,7 +149,8 @@ async function chromeLogin() {
 }
 const tellView = (m, v, more = {}) => { if (win && !v.webContents.isDestroyed()) win.webContents.send('view', { id: m, loading: v.webContents.isLoading(), signedOut: signedOut(v), ...more }); };
 const MOST = 6; // screens at once
-function openViews(list) {
+const shownFile = () => path.join(app.getPath('userData'), 'shown.json'); // the machines the person had side by side, for the next start
+function openViews(list, how) {
   const want = [...new Set(Array.isArray(list) ? list : [])].slice(0, MOST).map(m => (m === 'agents' ? m : id(m)));
   for (const m of want.filter(m => !views.has(m))) {
     const v = new WebContentsView({ webPreferences: { session: webSession(), sandbox: true, contextIsolation: true, nodeIntegration: false } }), wc = v.webContents;
@@ -157,7 +161,8 @@ function openViews(list) {
   }
   for (const [m, v] of views) if (!want.includes(m) && views.size > MOST) { win.contentView.removeChildView(v); v.webContents.close(); views.delete(m); } // a few stay open behind, so they come back at once
   for (const m of want) { const v = views.get(m); if (!v.webContents.isLoading() && signedOut(v)) v.webContents.loadURL(v.wanted).catch(() => {}); tellView(m, v); }
-  if (want.length === 1) views.get(want[0]).webContents.focus();
+  if (how?.keep && want.length > 1 && !want.includes('agents')) fs.writeFileSync(shownFile(), JSON.stringify(want));
+  if (want.length === 1 && !how?.type) views.get(want[0]).webContents.focus();
 }
 function place(list) {
   const at = new Map((Array.isArray(list) ? list : []).map(b => [b?.id, Object.fromEntries(['x', 'y', 'width', 'height'].map(k => [k, Math.max(0, Math.round(Number(b?.[k]) || 0))]))]));
@@ -166,7 +171,7 @@ function place(list) {
 
 // ---------- asked by the page ----------
 const id = v => { if (!MACHINE.test(v)) throw new Error('기기 주소가 아니에요.'); return v; }, job = v => { if (!NAME.test(v) || !fs.existsSync(path.join(ROOT, v, 'state.json'))) throw new Error('그런 일을 찾을 수 없어요.'); return v; };
-const sure = async (message, detail, button) => QA || (await dialog.showMessageBox(win, { type: 'question', message, detail, buttons: [button, '취소'], defaultId: 0, cancelId: 1 })).response === 0;
+const sure = async (message, detail, button, forGood) => (QA ? process.env.FLEET_TEST_SURE !== 'no' : (await dialog.showMessageBox(win, { type: forGood ? 'warning' : 'question', message, detail, buttons: [button, '취소'], defaultId: forGood ? 1 : 0, cancelId: 1 })).response === 0); // what cannot be undone is not what Return does
 const change = async f => { const list = await ask('saved'); await ask('remember', f(list)); return push(); };
 const halt = async n => { await runs.get(n)?.stopNow(); quiet(n); wrong.delete(n); await ask('cancel', n); await push(); };
 // Tells Claude Code or Codex about this app, with their own command. Only when the person presses the button.
@@ -211,7 +216,17 @@ const OPS = {
   web: () => ask('web'),
   choose: list => change(have => [...have, ...(Array.isArray(list) ? list : []).filter(m => !have.some(h => h.id === m.id))]),
   rename: (m, label) => { id(m); return change(have => have.map(h => (h.id === m ? { id: m, label } : h))); },
+  order: async list => { if (!Array.isArray(list) || list.length > 200) throw new Error('순서를 저장하지 못했어요.'); fs.writeFileSync(orderFile(), JSON.stringify([...new Set(list.map(id))])); await push(); },
   remove: async m => { id(m); if (await sure('이 기기를 목록에서 뺄까요?', '그록에서는 지워지지 않아요. 언제든 다시 추가할 수 있어요.', '목록에서 빼기')) await change(have => have.filter(h => h.id !== m)); },
+  erase: async list => { // on Grok itself, which has no way back
+    const ids = [...new Set((Array.isArray(list) ? list : []).map(id))].slice(0, 50); if (!ids.length) throw new Error('지울 기기를 하나 이상 골라 주세요.');
+    const found = await ask('about', ids), called = m => last?.machines.find(x => x.id === m.id)?.name ?? (m.name || '이름 없는 기기'), at = [...runs.keys()].flatMap(n => read(jobFile(n))?.machines ?? []), used = found.filter(m => at.includes(m.id));
+    if (used.length) throw new Error(`${used.map(called).join(', ')}에 시킨 일이 아직 끝나지 않았어요. 끝나거나 멈춘 다음에 지워 주세요.`);
+    const names = found.map(m => `· ${called(m)}${['RUNNING', 'CREATING', 'WAITING_FOR_BACKGROUND_WORK'].includes(m.status) ? ' (지금 일하는 중)' : ''}`).join('\n');
+    if (!await sure(ids.length > 1 ? `기기 ${ids.length}대를 그록에서 영구히 지울까요?` : '이 기기를 그록에서 영구히 지울까요?', `${names}\n\n기기에 있던 파일과 그록 대화가 모두 없어지고, 되돌릴 수 없어요. 이 앱에 받아 둔 답은 남아요.`, '영구히 지우기', true)) return null;
+    const done = [], left = []; for (const m of found) try { if (m.status !== 'GONE') await ask('erase', m.id); done.push(m.id); } catch (e) { left.push(`${called(m)}: ${e.message}`); }
+    if (done.length) await change(have => have.filter(h => !done.includes(h.id))); return { gone: done.length, left: left.length ? `${left.length}대는 지우지 못했어요. ${left.join(' ')}` : null };
+  },
   run: async form => {
     const j = toJob(form, await ask('saved')), first = j.name; for (let n = 2; fs.existsSync(path.join(ROOT, j.name)); n++) j.name = `${first}-${n}`; // two in the same second
     const dir = path.join(ROOT, j.name); fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -282,11 +297,11 @@ function open() {
   win.loadURL('fleet://ui/index.html');
 }
 function menu() {
-  const to = what => () => win?.webContents.send('view', what);
-  if (WIN) return Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: 'Grok Fleet', submenu: [{ label: '일 시키기…', accelerator: 'Ctrl+N', click: to({ compose: true }) }, { label: '설정…', accelerator: 'Ctrl+,', click: to({ settings: true }) }, { role: 'togglefullscreen', label: '전체 화면' }, { role: 'quit', label: '끝내기', accelerator: 'Ctrl+Q' }] }, { role: 'editMenu', label: '편집' }])); // not drawn there: only its keys are used
+  const to = what => () => { win?.webContents.focus(); win?.webContents.send('view', what); };
+  if (WIN) return Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: 'Grok Fleet', submenu: [{ label: '일 시키기', accelerator: 'Ctrl+N', click: to({ compose: true }) }, { label: '설정…', accelerator: 'Ctrl+,', click: to({ settings: true }) }, { role: 'togglefullscreen', label: '전체 화면' }, { role: 'quit', label: '끝내기', accelerator: 'Ctrl+Q' }] }, { role: 'editMenu', label: '편집' }])); // not drawn there: only its keys are used
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { label: 'Grok Fleet', submenu: [{ role: 'about', label: 'Grok Fleet에 관하여' }, { label: '업데이트 확인…', click: () => win?.webContents.send('view', { settings: true, update: true }) }, { type: 'separator' }, { label: '설정…', accelerator: 'Cmd+,', click: () => win?.webContents.send('view', { settings: true }) }, { type: 'separator' }, { role: 'hide', label: '가리기' }, { role: 'hideOthers', label: '다른 앱 가리기' }, { type: 'separator' }, { role: 'quit', label: '끝내기' }] },
-    { label: '일', submenu: [{ label: '일 시키기…', accelerator: 'Cmd+N', click: () => win?.webContents.send('view', { compose: true }) }] },
+    { label: 'Grok Fleet', submenu: [{ role: 'about', label: 'Grok Fleet에 관하여' }, { label: '업데이트 확인…', click: to({ settings: true, update: true }) }, { type: 'separator' }, { label: '설정…', accelerator: 'Cmd+,', click: to({ settings: true }) }, { type: 'separator' }, { role: 'hide', label: '가리기' }, { role: 'hideOthers', label: '다른 앱 가리기' }, { type: 'separator' }, { role: 'quit', label: '끝내기' }] },
+    { label: '일', submenu: [{ label: '일 시키기', accelerator: 'Cmd+N', click: to({ compose: true }) }] },
     { label: '편집', submenu: [{ role: 'undo', label: '실행 취소' }, { role: 'redo', label: '다시 실행' }, { type: 'separator' }, { role: 'cut', label: '오려두기' }, { role: 'copy', label: '복사' }, { role: 'paste', label: '붙여넣기' }, { role: 'selectAll', label: '모두 선택' }] },
     { label: '윈도우', submenu: [{ role: 'minimize', label: '최소화' }, { role: 'zoom', label: '확대/축소' }, { role: 'togglefullscreen', label: '전체 화면' }, { role: 'close', label: '닫기' }] },
   ]));

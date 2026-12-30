@@ -8,6 +8,8 @@ if (process.platform !== 'win32') process.env.PATH = [path.join(home, '.local/bi
 console.log = () => {}; // the engine tells a terminal how it goes; the app reads the saved state instead
 
 const plain = e => ({ message: String(e?.message ?? e).slice(0, 400), status: e?.status ?? null, passing: Boolean(e?.offline || e?.status === 429 || e?.status >= 500) });
+const gone = e => e.status === 404 || e.status === 410;
+const hint = n => (/windows|microsoft|powershell/i.test(n) ? 'windows' : /\bmac|darwin|xcode/i.test(n) ? 'mac' : /linux|ubuntu/i.test(n) ? 'linux' : null); // only what the page starts out with; the person picks
 port.once('message', async ({ data: { role, base, key, root, file, fresh } }) => {
   process.env.GROK_FLEET_HOME = root; process.env.GROK_FLEET_POLL_MS ??= '10000'; // someone is watching
   const E = await import('../engine/grok-fleet.mjs'), U = await import('../engine/ui.mjs');
@@ -22,7 +24,9 @@ port.once('message', async ({ data: { role, base, key, root, file, fresh } }) =>
     state: async () => { const s = await state(); return { ...s, machines: s.machines.map(m => ({ ...m, kind: E.kindOf(m.id) })), limit: { atOnce: E.limit(), most: E.MOST, each: E.EACH } }; },
     setLimit: n => E.setLimit(n),
     check: () => api('GET', '/v1/me').then(() => true),
-    web: async () => { const have = new Set(E.saved().map(m => m.id)); return (await E.webMachines(api)).map(a => ({ id: a.id, name: String(a.name ?? '').slice(0, 80), created: a.createdAt, status: a.status, saved: have.has(a.id) })); },
+    web: async () => { const have = new Set(E.saved().map(m => m.id)); return (await E.webMachines(api)).map(a => ({ id: a.id, name: String(a.name ?? '').slice(0, 80), created: a.createdAt, status: a.status, saved: have.has(a.id), kind: E.kindOf(a.id) ?? hint(a.name) })); },
+    about: ids => Promise.all(ids.map(async id => { try { const a = await api('GET', `/v1/agents/${id}`), m = a.agent ?? a; return { id, name: String(m.name ?? '').slice(0, 80), status: m.status ?? null }; } catch (e) { if (gone(e)) return { id, name: '', status: 'GONE' }; throw e; } })),
+    erase: id => api('DELETE', `/v1/agents/${id}`).then(() => true, e => { if (gone(e)) return true; throw e; }), // for good: Grok has no way back
     saved: () => E.saved(),
     remember: list => {
       const ok = (Array.isArray(list) ? list : []).map(m => ({ id: E.machineId(m?.id ?? ''), label: m?.label }));

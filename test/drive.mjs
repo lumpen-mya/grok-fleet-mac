@@ -12,7 +12,7 @@ export const wait = ms => new Promise(r => setTimeout(r, ms));
 export const tmp = t => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-app-')); const clear = () => { try { fs.rmSync(d, { recursive: true, force: true }); } catch {} }; WIN ? process.on('exit', clear) : t?.after(clear); return d; }; // Windows deletes nothing that is still in use
 
 export async function grok(t, { ms = 300, machines = 2, answer = q => `답: ${q}`, token = GOOD, exit = () => 0 } = {}) {
-  const box = new Map(), seen = { posts: 0, cancels: 0, secrets: {}, auth: new Set(), down: 0 }, files = new Map(), sent = [];
+  const box = new Map(), seen = { posts: 0, cancels: 0, secrets: {}, erased: [], auth: new Set(), down: 0 }, files = new Map(), sent = [];
   const turnOn = n => box.set(M(n), { id: M(n), name: `Run uname -a (${n})`, status: 'IDLE', createdAt: new Date(Date.now() - n * 3600_000).toISOString(), runs: [], files: [] }); for (let n = 1; n <= machines; n++) turnOn(n);
   const server = http.createServer(async (req, res) => {
     let body = ''; for await (const c of req) body += c;
@@ -25,6 +25,7 @@ export async function grok(t, { ms = 300, machines = 2, answer = q => `답: ${q}
     if (p[1] === 'me') return send(200, {});
     if (p.length === 2) return send(200, { items: [...box.values()] });
     const a = box.get(p[2]); if (!a) return no(404, 'agent_not_found');
+    if (req.method === 'DELETE') { if (seen.keep === a.id) return no(403, 'not_allowed'); box.delete(a.id); seen.erased.push(a.id); return send(200, {}); }
     if (p.length === 3) return send(200, { ...a, latestRunId: a.runs.at(-1)?.id });
     if (p[3] === 'artifacts') return p[4] ? send(200, { url: `http://127.0.0.1:${server.address().port}/s3/${encodeURIComponent(u.searchParams.get('path'))}` }) : send(200, { items: a.files });
     if (p[5] === 'cancel') { seen.cancels++; const r = a.runs.find(x => x.id === p[4]); r.status = 'CANCELLED'; a.status = 'IDLE'; return send(200, {}); }
@@ -64,7 +65,7 @@ const leave = async port => { const at = (await fetch(`http://127.0.0.1:${port}/
 export async function launch(t, { dir, base, env = {} }) {
   const data = path.join(dir, 'app'), root = path.join(dir, 'fleet'); fs.mkdirSync(data, { recursive: true }); fs.rmSync(path.join(data, 'DevToolsActivePort'), { force: true });
   const clean = { ...process.env }; for (const k of Object.keys(clean)) if (/^(GROK_|ELECTRON_RUN)/.test(k)) delete clean[k];
-  const p = spawn(electron, ['.', `--user-data-dir=${data}`, '--use-mock-keychain', '--mute-audio', '--remote-debugging-port=0'], { cwd: path.join(import.meta.dirname, '..'), env: { ...clean, GROK_FLEET_QA: '1', GROK_FLEET_HOME: root, GROK_BUILD_BASE_URL: base, GROK_FLEET_POLL_MS: '200', FLEET_TEST_WEB: 'http://127.0.0.1:9/agents', ...env } });
+  const p = spawn(electron, ['.', `--user-data-dir=${data}`, '--use-mock-keychain', '--mute-audio', '--remote-debugging-port=0'], { cwd: path.join(import.meta.dirname, '..'), env: { ...clean, GROK_FLEET_QA: '1', GROK_FLEET_HOME: root, GROK_BUILD_BASE_URL: base, GROK_FLEET_POLL_MS: '200', FLEET_TEST_WEB: 'http://127.0.0.1:9/agents', FLEET_TEST_START: 'list', ...env } });
   let port, log = ''; for (const s of [p.stdout, p.stderr]) s.on('data', d => { log += d; });
   const gone = new Promise(r => p.on('exit', r)), quit = async () => { if (WIN && port) await leave(port).catch(() => {}); else p.kill('SIGTERM'); await Promise.race([gone, wait(5000).then(() => p.kill('SIGKILL'))]); };
   t?.after(quit);
@@ -88,5 +89,5 @@ export async function launch(t, { dir, base, env = {} }) {
 }
 export async function ready(t, app, machines = 2) { // through the first-start pages
   await app.says('Grok 키를 넣어 주세요'); await app.fill('input[type=password]', GOOD); await app.press('다음'); await app.says('쓸 기기를 골라 주세요'); await app.says('Run uname -a (1)');
-  await app.js("document.querySelectorAll('.list input[type=checkbox]').forEach(b => { b.checked = true; })"); await app.press('이 기기 쓰기'); await app.says(machines > 1 ? `${machines}대 모두 쉬고` : '지금은 쉬고');
+  await app.js("document.querySelectorAll('.list input[type=checkbox]').forEach(b => { b.checked = true; }); document.querySelectorAll('.list select').forEach(s => { s.value = 'mac'; })"); await app.press('이 기기 쓰기'); await app.says(machines > 1 ? `${machines}대 모두 쉬고` : '지금은 쉬고');
 }

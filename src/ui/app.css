@@ -94,7 +94,7 @@ textarea { resize: vertical; min-height: 96px; line-height: 1.55; } input::place
 input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .err { margin-top: 10px; color: var(--bad) !important; font-size: 14px; } .fine { margin-top: 10px; color: var(--accent) !important; font-size: 14px; }
 .list { list-style: none; margin: 0; padding: 0; } .list li { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); } .list li:first-child { border-top: 0; padding-top: 2px; }
-.list label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; } .list small { display: block; color: var(--soft); font-size: 13px; } .list input[type=text] { width: 116px; flex: none; }
+.list label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; } .list small { display: block; color: var(--soft); font-size: 13px; } .list select { width: 128px; flex: none; } .btn.last { margin-left: auto; }
 input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); flex: none; margin: 0; }
 /* sheets */
 dialog { width: min(600px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--line); border-radius: 20px; background: var(--bg); color: var(--text); box-shadow: 0 30px 80px -20px #0009; overflow: auto; }
@@ -108,13 +108,20 @@ dialog[open] { animation: rise .2s var(--ease); } @keyframes rise { from { opaci
 .foot-bar { position: sticky; bottom: 0; margin: 24px -24px -24px; padding: 14px 24px 16px; background: var(--bg); border-top: 1px solid var(--line); } .foot-bar .end { margin: 0; } .foot-bar .err { margin: 0 0 10px; }
 .wish { color: var(--soft); } dialog:has(.wish) { width: min(420px, calc(100vw - 32px)); }
 .end { display: flex; align-items: center; gap: 10px; margin-top: 24px; } .end .say { flex: 1; min-width: 0; color: var(--soft); font-size: 13.5px; }
-.head1 { display: flex; align-items: flex-end; gap: 16px; } .head1 > div { flex: 1; min-width: 0; } .head1 .btn { background: var(--card); }
+.head1 { display: flex; align-items: flex-end; gap: 16px; } .head1 > div { flex: 1; min-width: 0; } .head1 { margin-bottom: 18px; } .head1 .btn { background: var(--card); }
 .view .strip { background: var(--card); border-bottom: 1px solid var(--line); flex: none; position: static; } @media (max-width: 700px) { .view .strip { padding-left: 84px; } }
 body.view { height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
 .view main { flex: 1; min-height: 0; width: 100%; max-width: none; padding: 0; display: flex; flex-direction: column; }
 .chips { flex: 1; min-width: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 4px; -webkit-app-region: no-drag; }
+.strip .chips { flex: 0 1 auto; flex-wrap: nowrap; } .strip .space { flex: 1 0 40px; align-self: stretch; -webkit-app-region: drag; } /* what is left of the bar moves the window, always at least a little */
 .chip { flex: none; font: inherit; font-size: 13.5px; font-weight: 600; padding: 4px 12px; border-radius: 99px; border: 1px solid var(--line); background: none; color: var(--soft); cursor: pointer; }
 .chip:hover { border-color: var(--accent); } .chip[aria-pressed=true] { background: var(--tint); border-color: transparent; color: var(--accent); }
+.chip.held { border-color: var(--accent); box-shadow: 0 4px 14px -4px #0a0b1480; } .moving, .moving * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
+.ghost { position: fixed; z-index: 9; left: 0; top: 0; padding: 6px 14px; border-radius: 10px; background: var(--accent); color: var(--on); font-size: 13.5px; font-weight: 650; pointer-events: none; box-shadow: 0 8px 24px -8px #0a0b1499; }
+.pane .grip { cursor: grab; } .strip .home { margin-right: auto; }
+.pick { flex: none; box-sizing: border-box; width: 17px; height: 17px; margin-right: 8px; padding: 0; border: 1.5px solid var(--soft); border-radius: 50%; background: none; cursor: pointer; } .pick:hover { border-color: var(--accent); }
+.pick[aria-pressed=true] { border-color: var(--accent); background: var(--accent); } .pick[aria-pressed=true]::after { content: ""; display: block; width: 4px; height: 8px; margin: 1px auto 0; border: solid var(--on); border-width: 0 2px 2px 0; transform: rotate(45deg); } .pane.picked .top { background: var(--tint); } .pane.picked .top b { color: var(--accent); }
+.addm { flex: none; min-width: 36px; font: inherit; font-weight: 600; color: var(--soft); cursor: pointer; } .strip .addm { background: none; text-align: center; padding: 4px 10px; } .addm:hover { border-color: var(--accent); } .lifted .hole p { display: none; } .lifted .hole::after { content: attr(data-name); font-size: 20px; font-weight: 650; color: var(--soft); } .pane.over .hole { background: var(--tint); box-shadow: inset 0 0 0 2px var(--accent); } .pane.over .hole::after { color: var(--accent); }
 .chip.busy::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--accent); vertical-align: .08em; }
 .tell { flex: none; padding: 8px 16px; font-size: 13.5px; color: var(--soft); background: var(--card); border-bottom: 1px solid var(--line); } .tell.bad { color: var(--bad); background: var(--badtint); }
 .panes { flex: 1; min-height: 0; display: grid; gap: 1px; background: var(--line); grid-auto-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); }
@@ -126,7 +133,7 @@ body.view { height: 100vh; overflow: hidden; display: flex; flex-direction: colu
 .icon { flex: none; width: 28px; height: 26px; font: inherit; font-size: 14px; line-height: 1; border: 0; border-radius: 7px; background: none; color: var(--soft); cursor: pointer; } .icon:hover { background: var(--tint); color: var(--accent); }
 .hole { flex: 1; min-height: 0; display: grid; place-items: center; text-align: center; color: var(--soft); font-size: 14px; background: var(--bg); }
 .ask { flex: none; display: flex; align-items: flex-end; gap: 8px; padding: 10px 14px; background: var(--card); border-top: 1px solid var(--line); }
-.ask select { width: auto; flex: none; } .ask select, .ask .btn { height: 42px; } .ask textarea { flex: 1; min-width: 0; min-height: 0; resize: none; overflow-y: auto; }
+.ask select { width: auto; flex: none; } .ask select, .ask .btn { height: 42px; } .ask textarea::placeholder { white-space: nowrap; } .ask textarea { flex: 1; min-width: 0; min-height: 0; resize: none; overflow-y: auto; }
 @media (max-width: 560px) { main { padding: 8px 18px 60px; } .top { align-items: center; } }
 /* first start: what to do, step by step */
 .guide { list-style: none; counter-reset: n; margin: 14px 0 0; padding: 0; } .guide > li { position: relative; counter-increment: n; padding: 0 0 18px 38px; } .guide > li:last-child { padding-bottom: 0; }

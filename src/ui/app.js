@@ -27,30 +27,44 @@ const blocked = t => Boolean(t?.includes('‘파일 및 폴더’')), allow = ()
 
 // ---------- top strip ----------
 function strip() {
-  const s = $('strip');
+  const s = $('strip'); if (moving) return; // not while a name is held in it
   if (view) {
     const on = new Set(view.panes.map(p => p.id)), extra = view.panes.filter(p => !state.machines.some(m => m.id === p.id));
-    const chip = (m, busy) => { const b = el('button', { type: 'button', className: `chip ${busy ? 'busy' : ''}`, title: on.has(m.id) ? '화면에서 빼기' : '나란히 보기', onclick: () => toggle(m) }, m.name); b.setAttribute('aria-pressed', String(on.has(m.id))); return b; };
+    const chip = (m, busy) => { const b = el('button', { type: 'button', className: `chip ${busy ? 'busy' : ''}`, title: `${on.has(m.id) ? '화면에서 빼기' : '나란히 보기'} · 끌어서 옮기기`, data: { id: m.id }, onclick: () => toggle(m), onpointerdown: e => grab(e, m, 'chip'), onkeydown: e => nudge(e, m) }, m.name); b.setAttribute('aria-pressed', String(on.has(m.id))); return b; };
     const from = btn(view.taking ? '가져오는 중' : '크롬 로그인 가져오기', async () => { view.taking = true; view.said = null; paint(); try { await call('chromeLogin'); } catch (e) { if (view) view.said = { text: e.message, bad: true, login: true }; } if (view) { view.taking = false; paint(); } }, 'main'); from.disabled = Boolean(view.taking);
-    s.replaceChildren(btn('← 목록', back), el('div', { className: 'chips' }, ...extra.map(p => chip(p)), ...state.machines.map(m => chip(m, busy(m)))), ...(!WIN && (view.taking || view.panes.some(p => p.signedOut)) ? [from] : []));
-  } else if (ready()) s.replaceChildren(...(state.update?.next ? [btn(`새 버전 ${state.update.next.version}`, () => settings('update'), 'plain')] : []), btn('설정', () => settings()), btn('일 시키기', () => compose(), 'main'));
+    const add = el('button', { type: 'button', className: 'addm', title: '기기 더하기', onclick: adding }, '+'); add.setAttribute('aria-label', '기기 더하기');
+    const at = s.querySelector('.chips')?.scrollLeft ?? 0, row = el('div', { className: 'chips', onwheel: e => { if (!e.deltaX) row.scrollLeft += e.deltaY; } }, ...extra.map(p => chip(p)), ...state.machines.map(m => chip(m, busy(m))), ...(ready() ? [add] : []));
+    s.replaceChildren(row, el('span', { className: 'space' }), ...(!WIN && (view.taking || view.panes.some(p => p.signedOut)) ? [from] : []), ...(ready() ? [...newer(), btn('시킨 일', () => back()), btn('설정', () => settings())] : [btn('돌아가기', () => back())])); row.scrollLeft = at;
+  } else if (ready()) s.replaceChildren(...(state.machines.some(m => there(state.machines, m.id)) ? [btn(state.machines.length > 1 ? '← 나란히 보기' : '← 화면 보기', () => side(), 'home')] : []), ...newer(), btn('설정', () => settings()));
   else s.replaceChildren();
 }
+const newer = () => (state.update?.next ? [btn(`새 버전 ${state.update.next.version}`, () => settings('update'), 'plain')] : []);
 const ready = () => state?.source && !state.refused && step !== 'machines' && state.machines.length > 0;
 
 // ---------- machines' own screens, side by side ----------
-const MOST = 6, asking = { ai: 'grok', text: '' };
-async function show(list) {
-  const had = view?.panes ?? [];
+const MOST = 6, asking = { ai: 'grok', text: '', to: new Set() }; // to: the ones picked by their titles; nobody picked means everyone shown
+let first = true, cameFrom = false;
+// The app starts here, with the machines shown last time, or the first four.
+function side({ add = [], type = false } = {}) {
+  const live = state.machines.filter(m => there(state.machines, m.id)), kept = live.filter(m => (state.shown ?? []).includes(m.id)), base = kept.length ? kept : live.slice(0, 4), more = live.filter(m => add.includes(m.id) && !base.includes(m)).slice(0, MOST);
+  const list = [...base.slice(0, MOST - more.length), ...more]; if (!list.length) return false; show(inOrder(list), { keep: more.length > 0, type }); return true;
+}
+function begin() { if (!first || view || sheet.open || !ready()) return false; first = false; return state.home && side(); }
+function adding() { cameFrom = true; step = 'machines'; web = null; back(); }
+const typeHere = () => document.querySelector('.ask textarea')?.focus();
+async function show(list, { keep = false, type = false } = {}) {
+  const had = view?.panes ?? []; for (const id of [...asking.to]) if (!list.some(m => m.id === id)) asking.to.delete(id);
   view = { said: view?.said ?? null, taking: view?.taking ?? false, panes: list.slice(0, MOST).map(m => had.find(p => p.id === m.id) ?? { id: m.id, name: m.name, loading: true }) };
-  document.body.classList.add('view'); render(true); await call('open', view.panes.map(p => p.id)).catch(e => { if (view) view.said = { text: e.message, bad: true }; paint(); }); measure();
+  document.body.classList.add('view'); render(true); if (keep && list.length > 1) state.shown = list.map(m => m.id); await call('open', view.panes.map(p => p.id), { keep, type }).catch(e => { if (view) view.said = { text: e.message, bad: true }; paint(); }); measure(); if (type) typeHere();
 }
 async function back() { if (view?.panes.some(p => p.id === 'agents')) web = null; view = null; document.body.classList.remove('view'); render(true); await call('back'); }
 function toggle(m) {
-  const on = view.panes.some(p => p.id === m.id), next = on ? view.panes.filter(p => p.id !== m.id) : [...view.panes, m];
+  const on = view.panes.some(p => p.id === m.id), next = on ? view.panes.filter(p => p.id !== m.id) : inOrder([...view.panes, m]);
   if (!next.length) return back(); if (next.length > MOST) { view.said = { text: `한 번에 ${MOST}대까지 볼 수 있어요. 하나를 빼고 다시 눌러 주세요.` }; return paint(); }
-  view.said = null; show(next);
+  view.said = null; show(next, { keep: true });
 }
+const sent = () => { const all = view.panes.filter(p => p.id !== 'agents'), on = all.filter(p => asking.to.has(p.id)); return on.length ? on : all; }; // who gets what is typed below
+function pick(p) { asking.to.has(p.id) ? asking.to.delete(p.id) : asking.to.add(p.id); paint(); typeHere(); }
 // A machine taken off the list or deleted on Grok leaves the screen too. One opened for a look before adding it was never on the list, so it stays.
 const there = (list, id) => { const m = list.find(x => x.id === id); return Boolean(m) && !['GONE', 'EXPIRED', 'ARCHIVED'].includes(m.status); };
 function settle(was) {
@@ -62,34 +76,84 @@ function settle(was) {
 }
 const cols = n => { const w = innerWidth; return n === 1 ? 1 : w < 700 ? (n > 3 ? 2 : 1) : n < 3 ? 2 : n === 3 ? (w < 1200 ? 2 : 3) : n === 4 ? 2 : w < 1000 ? 2 : 3; };
 const icon = (sign, name, f) => { const b = el('button', { type: 'button', className: 'icon', title: name, onclick: f }, sign); b.setAttribute('aria-label', name); return b; };
+const mark = p => { const b = el('button', { type: 'button', className: 'pick' }); b.setAttribute('aria-label', `${p.name} 골라서 시키기`); return b; };
+const fit = w => { if (w) { w.style.height = 'auto'; w.style.height = `${Math.min(w.scrollHeight + 2, 120)}px`; } };
 function viewPage() {
-  const many = view.panes.length > 1, grid = el('div', { className: 'panes' }, ...view.panes.map(p => { const box = el('section', { className: 'pane', data: { id: p.id } }, el('div', { className: 'top' }, el('b', {}, p.name), el('span', { className: 'how' }), icon('↻', '새로 고침', () => call('reload', p.id)), icon('↗', '브라우저에서 열기', () => call('outside', p.id)), many ? icon('✕', '화면에서 빼기', () => toggle(p)) : null), el('div', { className: 'hole' }, el('p', {}, '그록 화면을 열고 있어요.'))); box.setAttribute('aria-label', p.name); return box; }));
+  const many = view.panes.length > 1, grid = el('div', { className: 'panes' }, ...view.panes.map(p => { const box = el('section', { className: 'pane', data: { id: p.id } }, el('div', { className: `top ${many ? 'grip' : ''}`, title: many ? '눌러서 고르기 · 끌어서 자리 바꾸기' : '', onclick: many ? e => { if (!e.target.closest('.icon')) pick(p); } : null, onpointerdown: many ? e => grab(e, p, 'pane') : null }, many ? mark(p) : null, el('b', {}, p.name), el('span', { className: 'how' }), icon('↻', '새로 고침', () => call('reload', p.id)), icon('↗', '브라우저에서 열기', () => call('outside', p.id)), many ? icon('✕', '화면에서 빼기', () => toggle(p)) : null), el('div', { className: 'hole', data: { name: p.name } }, el('p', {}, '그록 화면을 열고 있어요.'))); box.setAttribute('aria-label', p.name); return box; }));
   const machines = view.panes.filter(p => p.id !== 'agents'), err = el('p', { className: 'tell', id: 'tell', hidden: true });
   if (!machines.length) return [el('div', { className: 'tell todo', id: 'todo' }), err, grid];
-  const what = el('textarea', { rows: 1, data: { key: 'ask' }, value: asking.text, placeholder: machines.length > 1 ? `지금 보이는 ${machines.length}대에 똑같이 시킬 일` : `${machines[0].name}에 시킬 일`, oninput: () => { asking.text = what.value; grow(); } }), grow = () => { what.style.height = 'auto'; what.style.height = `${Math.min(what.scrollHeight + 2, 120)}px`; }; what.setAttribute('aria-label', '시킬 일');
+  const what = el('textarea', { rows: 1, data: { key: 'ask' }, value: asking.text, oninput: () => { asking.text = what.value; grow(); } }), grow = () => fit(what); what.setAttribute('aria-label', '시킬 일');
   const ai = el('select', { onchange: () => { asking.ai = ai.value; } }, ...[['grok', 'Grok'], ['claude', 'Claude'], ['codex', 'Codex'], ['command', '터미널 명령']].map(([value, t]) => el('option', { value, selected: value === asking.ai }, t))); ai.setAttribute('aria-label', '누가 할지');
   const send = btn('보내기', async () => {
-    if (!asking.text.trim() || send.disabled) return; send.disabled = true; view.said = null;
-    try { await call('runEach', { kind: asking.ai === 'command' ? 'command' : 'ai', ai: asking.ai, what: asking.text, machines: machines.map(m => m.id) }); asking.text = what.value = ''; grow(); if (view) view.said = { text: `${machines.map(m => m.name).join(', ')}에 보냈어요.${turns(machines.length, state.machines.filter(m => machines.some(p => p.id === m.id)))} 답은 목록에서도 볼 수 있어요.` }; } catch (e) { if (view) view.said = { text: e.message, bad: true }; }
+    if (!asking.text.trim() || send.disabled) return; const to = sent(); send.disabled = true; view.said = null;
+    try { await call('runEach', { kind: asking.ai === 'command' ? 'command' : 'ai', ai: asking.ai, what: asking.text, machines: to.map(m => m.id) }); asking.text = what.value = ''; grow(); if (view) view.said = told(to); } catch (e) { if (view) view.said = { text: e.message, bad: true }; }
     send.disabled = false; paint();
   }, 'main');
   what.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send.click(); } };
-  return [err, grid, el('div', { className: 'ask' }, ai, what, send)];
+  const more = btn('자세히', () => { Object.assign(draft, { kind: asking.ai === 'command' ? 'command' : 'ai', what: asking.text }, asking.ai === 'command' ? {} : { ai: asking.ai }); compose(sent().map(p => p.id)); }, 'plain'); more.title = '모델을 고르거나 한 가지 일을 나눠서 시키기';
+  return [err, grid, el('div', { className: 'ask' }, ai, what, more, send)];
 }
+const told = to => ({ text: `${to.map(m => m.name).join(', ')}에 보냈어요.${turns(to.length, state.machines.filter(m => to.some(p => p.id === m.id)))} 답은 ‘시킨 일’에 모여요.` });
 // What changes while the screens are up is written into the page as it stands: making it anew would drop what is being typed.
 function paint() {
   if (!view) return; strip();
   for (const p of view.panes) { const box = document.querySelector(`.pane[data-id="${CSS.escape(p.id)}"]`); if (!box) continue; box.querySelector('.how').textContent = p.failed ? '열지 못했어요' : p.loading ? '여는 중' : p.signedOut ? '로그인이 필요해요' : ''; box.querySelector('.hole p').textContent = p.failed ? '화면을 열지 못했어요. 인터넷 연결을 확인하고 새로 고침해 주세요.' : '그록 화면을 열고 있어요.'; }
+  const what = document.querySelector('.ask textarea'); if (what) {
+    const to = sent(), some = view.panes.length > 1 && to.some(p => asking.to.has(p.id)); what.placeholder = some ? `${to.map(p => p.name).join(', ')}에 시킬 일` : to.length > 1 ? `지금 보이는 ${to.length}대에 똑같이 시킬 일` : `${to[0].name}에 시킬 일`;
+    document.querySelector('.ask .main').textContent = to.length > 1 ? `${to.length}대에 보내기` : view.panes.length > 1 ? `${to[0].name}에 보내기` : '보내기';
+    for (const p of view.panes) { const box = document.querySelector(`.pane[data-id="${CSS.escape(p.id)}"]`), on = asking.to.has(p.id); box?.classList.toggle('picked', on && view.panes.length > 1); box?.querySelector('.pick')?.setAttribute('aria-pressed', String(on)); }
+  }
   const todo = $('todo'), out = view.panes.some(p => p.signedOut); if (todo && todo.dataset.out !== String(out)) { todo.dataset.out = String(out); todo.replaceChildren(...(out ? [el('span', {}, `먼저 그록에 로그인해 주세요.${WIN ? ' 한 번만 하면 돼요.' : ' 크롬에 이미 로그인되어 있다면 오른쪽 위의 ‘크롬 로그인 가져오기’를 누르면 돼요.'}`)]
-    : [el('ol', {}, ...['저장소와 기기를 골라 주세요', '모델은 Grok이나 Composer로 바꿔 주세요', `‘${FIRST}’라고 보내 주세요`, '답이 오면 ‘다 켰어요’를 눌러 주세요'].map(t => el('li', {}, t))), copyFirst(), btn('다 켰어요', back, 'main')])); }
+    : [el('ol', {}, ...['저장소와 기기를 골라 주세요', '모델은 Grok이나 Composer로 바꿔 주세요', `‘${FIRST}’라고 보내 주세요`, '답이 오면 ‘다 켰어요’를 눌러 주세요'].map(t => el('li', {}, t))), copyFirst(), btn('다 켰어요', () => back(), 'main')])); }
   const t = $('tell'), said = view.taking ? { text: 'macOS가 물으면 허용해 주세요.' } : view.said; if (t) { t.hidden = !said; t.className = `tell ${said?.bad ? 'bad' : ''}`; t.setAttribute('role', said?.bad ? 'alert' : 'status'); t.replaceChildren(...(said ? [said.text, ' ', ...(blocked(said.text) ? [allow()] : [])] : [])); }
   measure();
 }
 function measure() {
   if (!view) return; const grid = document.querySelector('.panes'); if (!grid) return; const n = view.panes.length, c = cols(n); grid.dataset.cols = c; grid.dataset.rest = n % c ? c - (n % c) + 1 : 1;
-  call('place', view.panes.filter(p => !p.failed).map(p => { const r = document.querySelector(`.pane[data-id="${CSS.escape(p.id)}"] .hole`)?.getBoundingClientRect(); return { id: p.id, x: r?.x, y: r?.y, width: r?.width, height: r?.height }; })).catch(() => {});
+  call('place', view.panes.filter(p => !p.failed && !moving?.lifted && !sheet.open).map(p => { const r = document.querySelector(`.pane[data-id="${CSS.escape(p.id)}"] .hole`)?.getBoundingClientRect(); return { id: p.id, x: r?.x, y: r?.y, width: r?.width, height: r?.height }; })).catch(() => {});
 }
-addEventListener('resize', measure);
+addEventListener('resize', () => { fit(document.querySelector('.ask textarea')); measure(); }); // what is typed may need more lines, or fewer
+
+// ---------- moving machines ----------
+// The names at the top and the screens below keep one order. A name can be dragged along the top or down onto a screen, and a screen by its title onto another.
+let moving = null;
+const inOrder = list => { const at = p => state.machines.findIndex(m => m.id === p.id); return [...list].sort((a, b) => at(a) - at(b)); }; // one not on the list comes first, as its name does
+function reorder(ids, panes = view.panes) {
+  const at = m => { const i = ids.indexOf(m.id); return i < 0 ? ids.length : i; }; state.machines = [...state.machines].sort((a, b) => at(a) - at(b));
+  call('order', ids).catch(e => { if (view) { view.said = { text: e.message, bad: true }; paint(); } }); const next = inOrder(panes);
+  if (next.length === view.panes.length && next.every((p, i) => p.id === view.panes[i].id)) paint(); else show(next, { keep: panes !== view.panes });
+}
+function dropOn(id, target) {
+  const ids = state.machines.map(m => m.id), a = ids.indexOf(id), b = ids.indexOf(target); if (id === target || a < 0 || b < 0) return paint();
+  if (view.panes.some(p => p.id === id)) { [ids[a], ids[b]] = [ids[b], ids[a]]; return reorder(ids); } // two screens change places
+  if (view.panes.length >= MOST) { view.said = { text: `한 번에 ${MOST}대까지 볼 수 있어요. 하나를 빼고 다시 놓아 주세요.` }; return paint(); }
+  ids.splice(a, 1); ids.splice(ids.indexOf(target), 0, id); view.said = null; reorder(ids, [...view.panes, state.machines.find(m => m.id === id)]);
+}
+function nudge(e, m) {
+  const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key], ids = state.machines.map(x => x.id), a = ids.indexOf(m.id); if (!e.altKey || !by || a < 0) return; e.preventDefault();
+  if (!ids[a + by]) return; [ids[a], ids[a + by]] = [ids[a + by], ids[a]]; reorder(ids); document.querySelector(`.chip[data-id="${CSS.escape(m.id)}"]`)?.focus();
+}
+function grab(e, m, from) {
+  if (e.button !== 0 || e.target.closest('.icon') || !state.machines.some(x => x.id === m.id)) return;
+  const x0 = e.clientX, y0 = e.clientY, off = new AbortController(), on = (type, f) => addEventListener(type, f, { capture: true, signal: off.signal }), ghost = el('div', { className: 'ghost', ariaHidden: 'true' }, m.name);
+  // The screens are put aside while something is held over them: they are not part of this page, so nothing here could be seen above them.
+  const lift = yes => { if (moving.lifted === yes) return; moving.lifted = yes; document.body.classList.toggle('lifted', yes); yes ? document.body.append(ghost) : ghost.remove(); measure(); };
+  const end = keep => {
+    off.abort(); if (!moving) return; const { lifted, over } = moving, chips = [...document.querySelectorAll('.strip .chip')].map(c => c.dataset.id).filter(id => state.machines.some(x => x.id === id));
+    ghost.remove(); document.querySelector('.pane.over')?.classList.remove('over'); document.body.classList.remove('moving', 'lifted'); moving = null; if (!view) return;
+    const click = c => { c.stopImmediatePropagation(); c.preventDefault(); }; addEventListener('click', click, { capture: true, once: true }); setTimeout(() => removeEventListener('click', click, { capture: true })); // letting go is not a press
+    if (keep && lifted && over) dropOn(m.id, over); else if (keep && !lifted && from === 'chip') reorder(chips); else paint();
+  };
+  on('pointermove', p => {
+    if (!view) return end(false); if (!moving) { if (Math.hypot(p.clientX - x0, p.clientY - y0) < 5) return; moving = { lifted: false, over: null }; document.body.classList.add('moving'); }
+    const bar = $('strip').getBoundingClientRect(), row = document.querySelector('.strip .chips'), mine = row.querySelector(`[data-id="${CSS.escape(m.id)}"]`); lift(from === 'pane' || p.clientY > bar.bottom + 8);
+    ghost.style.transform = `translate(${p.clientX + 12}px, ${p.clientY + 10}px)`; mine?.classList.add('held');
+    const box = moving.lifted ? document.elementFromPoint(p.clientX, p.clientY)?.closest('.pane') : null; moving.over = box?.dataset.id ?? null; for (const b of document.querySelectorAll('.pane')) b.classList.toggle('over', b === box && b.dataset.id !== m.id);
+    if (moving.lifted || !mine) return; const r = row.getBoundingClientRect(); if (p.clientX < r.left + 24) row.scrollLeft -= 12; else if (p.clientX > r.right - 24) row.scrollLeft += 12;
+    const next = [...row.children].find(c => c !== mine && state.machines.some(x => x.id === c.dataset.id) && c.getBoundingClientRect().left + c.offsetWidth / 2 > p.clientX) ?? row.querySelector('.addm'); if (mine.nextElementSibling !== next) row.insertBefore(mine, next);
+  });
+  on('pointerup', () => end(true)); on('pointercancel', () => end(false)); on('blur', b => { if (b.target === window) end(false); }); on('keydown', k => { if (k.key === 'Escape' && moving) { k.preventDefault(); k.stopPropagation(); end(false); } });
+}
 
 // ---------- first start ----------
 const steps = n => el('div', { className: 'step', ariaHidden: 'true' }, ...[1, 2].map(i => el('i', { className: i <= n ? 'on' : '' })));
@@ -119,24 +183,27 @@ let web = null;
 function machinesPage() {
   const err = errLine(), list = el('ul', { className: 'list' }), picked = new Map();
   const save = btn('이 기기 쓰기', () => doing(save, err, async () => {
-    const chosen = [...picked].filter(([, p]) => p.box.checked).map(([id, p]) => ({ id, label: p.name.value.trim() })); if (!chosen.length) throw new Error('쓸 기기를 하나 이상 골라 주세요.');
-    await call('choose', chosen); step = null; web = null; render(true);
+    const chosen = [...picked].filter(([, p]) => p.box.checked).map(([id, p]) => ({ id, label: p.kind.value, kind: p.kind })); if (!chosen.length) throw new Error('쓸 기기를 하나 이상 골라 주세요.');
+    const none = chosen.find(m => !m.label); if (none) { none.kind.focus(); throw new Error('고른 기기가 macOS인지 Linux인지 Windows인지 골라 주세요.'); }
+    first = false; await call('choose', chosen.map(({ id, label }) => ({ id, label }))); step = null; web = null; cameFrom = false; if (!state.home || !side({ add: chosen.map(m => m.id) })) render(true);
   }), 'main');
   const look = async () => { web = null; draw(); try { web = await call('web'); } catch (e) { web = { error: e.message }; } draw(); };
-  const again = btn('다시 찾기', look);
+  const again = btn('다시 찾기', look), drop = btn('그록에서 지우기', () => doing(drop, err, async () => {
+    const r = await call('erase', [...picked].filter(([, p]) => p.box.checked).map(([id]) => id)); if (!r) return; await look(); if (r.left) throw new Error(r.left);
+  }), 'bad last');
   function draw() {
     err.hidden = true; picked.clear();
-    if (!web) { title.textContent ||= state.machines.length ? '기기 더하기' : '쓸 기기를 골라 주세요'; list.replaceChildren(el('li', {}, '켜 둔 기기를 찾고 있어요.')); save.hidden = true; return; }
+    if (!web) { title.textContent ||= state.machines.length ? '기기 더하기' : '쓸 기기를 골라 주세요'; list.replaceChildren(el('li', {}, '켜 둔 기기를 찾고 있어요.')); save.hidden = drop.hidden = true; return; }
     const none = !web.error && !web.some(m => !m.saved); if ((found.previousElementSibling === fresh) !== none) none ? found.before(fresh) : found.after(fresh); // what to do next comes first
-    const first = none && !state.machines.length; title.textContent = state.machines.length ? '기기 더하기' : first ? '첫 기기를 켜 볼까요?' : '쓸 기기를 골라 주세요'; lead.textContent = first ? `시킨 일은 이 ${WIN ? 'PC가' : 'Mac이'} 아니라 그록 클라우드에 있는 기기에서 해요. 처음 한 대는 그록 화면에서 켜면 돼요.` : '시킨 일은 고른 기기의 대화에 이어져요. 하던 일이 있는 기기는 빼 주세요. 오른쪽 칸에는 부를 이름을 적으면 돼요(영어 소문자·숫자).';
-    const free = web.error ? [] : web.filter(m => !m.saved); save.hidden = !free.length;
+    const first = none && !state.machines.length; title.textContent = state.machines.length ? '기기 더하기' : first ? '첫 기기를 켜 볼까요?' : '쓸 기기를 골라 주세요'; lead.textContent = first ? `시킨 일은 이 ${WIN ? 'PC가' : 'Mac이'} 아니라 그록 클라우드에 있는 기기에서 해요. 처음 한 대는 그록 화면에서 켜면 돼요.` : '시킨 일은 고른 기기의 대화에 이어져요. 하던 일이 있는 기기는 빼 주세요. 오른쪽에서는 기기 종류를 골라 주세요. 부를 이름은 나중에 바꿀 수 있어요.';
+    const free = web.error ? [] : web.filter(m => !m.saved); save.hidden = drop.hidden = !free.length;
     if (web.error) return list.replaceChildren(el('li', {}, `찾지 못했어요. ${web.error}`));
     list.replaceChildren(...(free.length ? free.map(m => {
-      const box = el('input', { type: 'checkbox', checked: free.length === 1 }), name = el('input', { type: 'text', value: 'mac', maxLength: 20, spellcheck: false }); name.setAttribute('aria-label', `${m.name || '기기'}의 이름`); picked.set(m.id, { box, name });
-      return el('li', {}, el('label', {}, box, el('span', {}, m.name || '이름 없는 기기', el('small', {}, `${ago(Date.parse(m.created))}에 켬 · ${m.id.slice(3, 11)}`))), name, btn('보기', () => show([{ id: m.id, name: m.name || '기기' }]), 'plain'));
+      const box = el('input', { type: 'checkbox', checked: free.length === 1 }), kind = el('select', {}, ...[['', '종류 고르기'], ['mac', 'macOS'], ['linux', 'Linux'], ['windows', 'Windows']].map(([value, t]) => el('option', { value, disabled: !value, hidden: !value, selected: value === (m.kind ?? '') }, t))); kind.setAttribute('aria-label', `${m.name || '기기'}의 종류`); picked.set(m.id, { box, kind });
+      return el('li', {}, el('label', {}, box, el('span', {}, m.name || '이름 없는 기기', el('small', {}, `${ago(Date.parse(m.created))}에 켬 · ${m.id.slice(3, 11)}`))), kind, btn('보기', () => show([{ id: m.id, name: m.name || '기기' }]), 'plain'));
     }) : [el('li', {}, state.machines.length ? '새로 켠 기기가 없어요.' : '아직 켜 둔 기기가 없어요. 위 순서대로 켠 다음 ‘다시 찾기’를 눌러 주세요.')]));
   }
-  const found = el('section', { className: 'panel' }, list, el('div', { className: 'row' }, save, again, state.machines.length ? btn('취소', () => { step = null; web = null; render(true); }, 'plain') : null), err);
+  const found = el('section', { className: 'panel' }, list, el('div', { className: 'row' }, save, again, state.machines.length ? btn('취소', () => { step = null; web = null; const to = cameFrom; cameFrom = false; if (!to || !side()) render(true); }, 'plain') : null, drop), err);
   const fresh = el('section', { className: 'panel' }, el('h3', {}, '새 기기 켜기'), guide(
     ['그록 화면을 열어 주세요', `이 앱 안에서 열려요. 키와는 별도로 그록 로그인이 한 번 필요해요.${WIN ? '' : ' 크롬에 이미 로그인되어 있다면 ‘크롬 로그인 가져오기’로 그대로 옮겨 올 수 있어요.'}`, el('div', { className: 'row' }, btn('그록 화면 열기', () => show([{ id: 'agents', name: '새 기기 켜기' }])))],
     ['저장소와 기기를 골라 주세요', '저장소가 안 보이면 그 화면에서 GitHub를 연결해 주세요. 기기는 하려는 일에 맞춰 고르면 돼요.', osList()],
@@ -158,8 +225,8 @@ function machineCard(m) {
   const card = el('button', { type: 'button', className: `card ${cls}`, data: { key: `m:${m.id}` }, onclick: () => show([m]) }, screen, el('div', { className: 'foot' }, el('span', { className: 'name' }, m.name), el('span', { className: 'go' }, '열기')), el('div', { className: 'state' }, text),
     el('div', { className: 'can' }, names.length ? `${names.join(', ')} 사용 가능` : ' ', ...(need.length ? [names.length ? ' · ' : '', el('span', { className: 'need' }, `${need.join(', ')} 로그인 안 됨`)] : [])));
   card.setAttribute('aria-label', `${m.name}, ${text}. 화면 열기`);
-  const dots = el('button', { type: 'button', className: 'dots', title: '이름 바꾸기·빼기', onclick: () => machineSheet(m) }, '···'); dots.setAttribute('aria-label', `${m.name} 이름 바꾸기·빼기`);
-  const give = cls === 'off' ? null : btn('일 시키기', () => compose(m.id), 'give'); give?.setAttribute('aria-label', `${m.name}에 일 시키기`);
+  const dots = el('button', { type: 'button', className: 'dots', title: '이름 바꾸기·빼기·지우기', onclick: () => machineSheet(m) }, '···'); dots.setAttribute('aria-label', `${m.name} 이름 바꾸기·빼기·지우기`);
+  const give = cls === 'off' ? null : btn('일 시키기', () => show([m], { type: true }), 'give'); give?.setAttribute('aria-label', `${m.name}에 일 시키기`);
   return el('li', {}, card, give, dots);
 }
 function sum(j) {
@@ -193,14 +260,15 @@ function listPage() {
   const total = state.machines.length, on = state.machines.filter(busy).length, jobs = state.jobs;
   const lead = on ? (on === total ? (total === 1 ? '일하고 있어요.' : `${total}대 모두 일하고 있어요.`) : `${total}대 중 ${on}대가 일하고 있어요.`) : total === 1 ? '지금은 쉬고 있어요.' : `${total}대 모두 쉬고 있어요.`;
   const more = btn(all ? '최근 것만 보기' : `지난 일 ${jobs.length - FEW}개 더 보기`, () => { all = !all; render(true); }, 'more');
-  const live = state.machines.filter(m => !['GONE', 'EXPIRED', 'ARCHIVED'].includes(m.status));
-  return [el('div', { className: 'head1' }, el('div', {}, el('h1', {}, '그록 기기'), el('p', { className: 'lead' }, lead)), live.length > 1 ? btn('나란히 보기', () => show(live)) : null), state.error ? el('p', { className: 'note' }, state.error) : null,
-    el('ul', { className: 'machines' }, ...state.machines.map(machineCard), el('li', {}, el('button', { type: 'button', className: 'card add', onclick: () => { step = 'machines'; render(true); } }, el('span', { className: 'plus', ariaHidden: 'true' }, '+'), el('b', {}, '기기 더하기'), el('span', {}, '켜 둔 기기를 고르거나 새로 켜요')))),
-    el('h2', {}, '시킨 일과 답'), el('ul', { className: 'jobs' }, ...(jobs.length ? jobs.slice(0, all ? undefined : FEW).map(jobRow) : [el('li', { className: 'empty' }, el('p', {}, '아직 시킨 일이 없어요. 이런 일부터 시켜 보세요. 누른 다음 고쳐서 보낼 수 있어요.'), el('div', { className: 'row' }, ...['이 저장소가 뭐 하는 건지 설명해 줘', '버그 찾아 줘. 코드는 고치지 마', '테스트 돌리고 실패한 거 정리해 줘'].map(t => btn(t, () => { draft.kind = 'ai'; draft.what = t; draft.machines = null; compose(); }))))])), jobs.length > FEW ? more : null];
+  const machines = [el('h2', {}, '그록 기기'), el('ul', { className: 'machines' }, ...state.machines.map(machineCard), el('li', {}, el('button', { type: 'button', className: 'card add', onclick: () => { cameFrom = false; step = 'machines'; render(true); } }, el('span', { className: 'plus', ariaHidden: 'true' }, '+'), el('b', {}, '기기 더하기'), el('span', {}, '켜 둔 기기를 고르거나 새로 켜요'))))];
+  return [el('div', { className: 'head1' }, el('div', {}, el('h1', {}, '시킨 일과 답'), el('p', { className: 'lead' }, lead))), state.error ? el('p', { className: 'note' }, state.error) : null, el('ul', { className: 'jobs' }, ...(jobs.length ? jobs.slice(0, all ? undefined : FEW).map(jobRow) : [el('li', { className: 'empty' }, el('p', {}, '아직 시킨 일이 없어요. 이런 일부터 시켜 보세요. 누른 다음 고쳐서 보낼 수 있어요.'), el('div', { className: 'row' }, ...['이 저장소가 뭐 하는 건지 설명해 줘', '버그 찾아 줘. 코드는 고치지 마', '테스트 돌리고 실패한 거 정리해 줘'].map(t => btn(t, () => { asking.ai = 'grok'; asking.text = t; side({ type: true }); }))))])), jobs.length > FEW ? more : null, ...machines];
 }
 
 // ---------- sheets ----------
-function openSheet(title, ...kids) { sheet.replaceChildren(el('div', { className: 'sheet' }, el('h2', { id: 'sheet-title' }, title), ...kids)); if (!sheet.open) sheet.showModal(); }
+function openSheet(title, ...kids) { sheet.replaceChildren(el('div', { className: 'sheet' }, el('h2', { id: 'sheet-title' }, title), ...kids)); if (!sheet.open) sheet.showModal(); cover(); }
+// A machine's screen lies above this page, so the screens are put aside while a sheet is open.
+function cover() { document.body.classList.toggle('lifted', Boolean(view) && sheet.open); if (!view) return; const w = document.querySelector('.ask textarea'); if (w && w.value !== asking.text) { w.value = asking.text; fit(w); } measure(); }
+sheet.addEventListener('close', cover);
 const seg = (options, value, onpick) => { const box = el('div', { className: 'seg' }); const draw = v => box.replaceChildren(...options.map(([k, label]) => { const b = el('button', { type: 'button', onclick: () => { draw(k); onpick(k); } }, label); b.setAttribute('aria-pressed', String(k === v)); return b; })); draw(value); return box; };
 const field = (name, body, note) => el('div', { className: 'field' }, el('span', { className: 'name' }, name), body, note ? el('small', {}, note) : null);
 const draft = { kind: 'ai', what: '', items: '', ai: 'grok', model: '', shards: 2, split: false, machines: null, paid: false }; // machines: null until the person picks; split: one job cut up over the machines, only when asked for
@@ -210,14 +278,14 @@ function atOnce(on) {
   return Math.min(state.limit.atOnce, Object.entries(by).reduce((n, [k, v]) => n + Math.min(v, state.limit.each[k] ?? v), 0));
 }
 const turns = (n, on) => (atOnce(on) < n ? ` 한 번에 ${atOnce(on)}대씩 일하고, 나머지는 차례를 기다려요.` : '');
-function compose(one) {
-  draft.machines = one ? new Set([one]) : draft.what ? draft.machines : null;
+function compose(on) {
+  draft.machines = on ? new Set([].concat(on)) : draft.what ? draft.machines : null;
   const err = errLine(), body = el('div'), say = el('span', { className: 'say' }), bad = m => (draft.kind === 'ai' ? m.can.some(c => c.ai === draft.ai && !c.ok) : false), off = m => ['GONE', 'EXPIRED', 'ARCHIVED', 'ERROR'].includes(m.status);
   const lines = () => new Set(draft.items.split('\n').map(l => l.trim()).filter(Boolean)).size, usable = () => state.machines.filter(m => !bad(m) && !off(m));
   let auto = new Set(); const chosen = () => usable().filter(m => (draft.machines ?? auto).has(m.id)); // before a pick: one that is free, or all when the job is cut up
   const go = btn('시작', () => doing(go, err, async t => {
     t('보내는 중'); const on = chosen().map(m => m.id), names = draft.split ? [await call('run', { ...draft, machines: on })] : await call('runEach', { ...draft, items: '', shards: 1, machines: on });
-    Object.assign(draft, { what: '', items: '', paid: false, split: false, machines: null }); open.clear(); for (const n of names) open.add(n); sheet.close();
+    Object.assign(draft, { what: '', items: '', paid: false, split: false, machines: null }); open.clear(); for (const n of names) open.add(n); if (view) { asking.text = ''; view.said = told(state.machines.filter(m => on.includes(m.id))); } sheet.close(); cover(); paint();
   }), 'main big');
   function count() {
     const n = !draft.split ? 1 : draft.kind === 'command' ? Number(draft.shards) || 0 : lines(), on = chosen(), k = Math.min(n, on.length);
@@ -226,7 +294,7 @@ function compose(one) {
   }
   function draw() {
     const free = usable(), one = free.find(m => !busy(m)) ?? free[0]; auto = new Set((draft.split ? free : one ? [one] : []).map(m => m.id));
-    const what = el('textarea', { value: draft.what, rows: 4, placeholder: draft.kind === 'command' ? `예: npm ci && ${draft.split ? 'npx vitest run --shard={i}/{n}' : 'npm test'}` : '예: 이 저장소의 로그인 코드에서 버그 찾아 줘. 코드는 고치지 마.', oninput: () => { draft.what = what.value; } }); what.setAttribute('aria-label', '시킬 일');
+    const what = el('textarea', { value: draft.what, rows: 4, placeholder: draft.kind === 'command' ? `예: npm ci && ${draft.split ? 'npx vitest run --shard={i}/{n}' : 'npm test'}` : '예: 이 저장소의 로그인 코드에서 버그 찾아 줘. 코드는 고치지 마.', oninput: () => { draft.what = what.value; if (view) asking.text = what.value; } }); what.setAttribute('aria-label', '시킬 일');
     const items = el('textarea', { value: draft.items, rows: 3, placeholder: 'src/login.ts\nsrc/pay.ts\nsrc/cart.ts', oninput: () => { draft.items = items.value; count(); } }); items.setAttribute('aria-label', '나눌 목록');
     const shards = el('input', { type: 'number', min: 1, max: 200, value: draft.shards, oninput: () => { draft.shards = shards.value; count(); } }); shards.setAttribute('aria-label', '나눌 개수');
     const paid = el('input', { type: 'checkbox', checked: draft.paid, onchange: () => { draft.paid = paid.checked; } });
@@ -247,8 +315,8 @@ function compose(one) {
 }
 function machineSheet(m) {
   const err = errLine(), name = el('input', { type: 'text', value: m.name.replace(/ \d+$/, ''), maxLength: 20, spellcheck: false }); name.setAttribute('aria-label', '이름');
-  const save = btn('이름 바꾸기', () => doing(save, err, async () => { await call('rename', m.id, name.value.trim()); sheet.close(); }), 'main'), drop = btn('목록에서 빼기', () => doing(drop, err, async () => { await call('remove', m.id); sheet.close(); }), 'bad');
-  openSheet(m.name, field('부를 이름', el('div', { className: 'row' }, el('div', { className: 'grow' }, name), save), '영어 소문자, 숫자, 하이픈으로 20자까지 쓸 수 있어요. 같은 이름이 여러 개면 번호가 붙어요.'), err, el('div', { className: 'end' }, el('span', { className: 'say' }, '목록에서 빼도 그록에서는 지워지지 않아요.'), drop, btn('닫기', () => sheet.close(), 'plain')));
+  const save = btn('이름 바꾸기', () => doing(save, err, async () => { await call('rename', m.id, name.value.trim()); sheet.close(); }), 'main'), drop = btn('목록에서 빼기', () => doing(drop, err, async () => { await call('remove', m.id); sheet.close(); })), erase = btn('그록에서 지우기', () => doing(erase, err, async () => { const r = await call('erase', [m.id]); if (r?.left) throw new Error(r.left); if (r) sheet.close(); }), 'bad');
+  openSheet(m.name, field('부를 이름', el('div', { className: 'row' }, el('div', { className: 'grow' }, name), save), '영어 소문자, 숫자, 하이픈으로 20자까지 쓸 수 있어요. 같은 이름이 여러 개면 번호가 붙어요.'), err, el('div', { className: 'end' }, el('span', { className: 'say' }, '목록에서 빼도 그록에는 남아요. 그록에서 지우면 되돌릴 수 없어요.'), drop, erase, btn('닫기', () => sheet.close(), 'plain')));
 }
 function settings(at) {
   const KEY = { app: WIN ? '이 PC에 암호화해서 보관한 키를 쓰고 있어요.' : '이 Mac의 키체인에 보관한 키를 쓰고 있어요.', mya: 'Mya에 저장한 키를 쓰고 있어요. 이 앱은 키 값을 볼 수 없어요.', file: '터미널에서 grok-fleet setup으로 넣은 키를 쓰고 있어요.' };
@@ -325,7 +393,7 @@ function render(force) {
 }
 addEventListener('pointerdown', () => { held = true; }); addEventListener('pointerup', () => { held = false; setTimeout(() => render(), 300); }); addEventListener('pointercancel', () => { held = false; }); addEventListener('blur', () => { held = false; });
 setInterval(() => render(), 30_000);
-fleet.onState(s => { if (state && !state.source && s.source) { step = null; web = null; } const was = state; state = s; settle(was); render(); drawUpdate?.(); wish(); });
-fleet.onView(v => { if (v.show) { const list = ready() ? v.show.map(id => state.machines.find(m => m.id === id)).filter(Boolean) : []; if (list.length) { sheet.close(); show(list); } return; }
-  if (v.settings || v.compose) { if (!view && ready() && !sheet.open) v.settings ? settings(v.update && 'update') : compose(); return; } const p = view?.panes.find(x => x.id === v.id); if (!p) return; Object.assign(p, { failed: false }, v); if (view.said?.login && !view.panes.some(x => x.signedOut || x.loading)) view.said = null; paint(); });
-call('start').then(s => { myaHas = Boolean(s.myaHas); state ??= s; if (!state.source) state = s; render(true); wish(); }).catch(e => { $('main').replaceChildren(el('p', { className: 'note' }, e.message)); });
+fleet.onState(s => { if (state && !state.source && s.source) { step = null; web = null; } const was = state; state = s; if (view && (!s.source || s.refused)) { first = true; back(); } settle(was); begin(); render(); drawUpdate?.(); wish(); });
+fleet.onView(v => { if (v.show) { const list = ready() ? v.show.map(id => state.machines.find(m => m.id === id)).filter(Boolean) : []; if (list.length) { sheet.close(); show(inOrder(list)); } return; }
+  if (v.settings || v.compose) { if (!ready() || sheet.open) return; if (v.settings) settings(v.update && 'update'); else if (view) typeHere(); else side({ type: true }); return; } const p = view?.panes.find(x => x.id === v.id); if (!p) return; Object.assign(p, { failed: false }, v); if (view.said?.login && !view.panes.some(x => x.signedOut || x.loading)) view.said = null; paint(); });
+call('start').then(s => { myaHas = Boolean(s.myaHas); state ??= s; if (!state.source) state = s; if (!begin()) render(true); wish(); }).catch(e => { $('main').replaceChildren(el('p', { className: 'note' }, e.message)); });
