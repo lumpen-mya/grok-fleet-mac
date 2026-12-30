@@ -1,6 +1,6 @@
 <p align="center"><img src="images/icon.png" width="96" alt=""></p>
 <h1 align="center">Grok Fleet</h1>
-<p align="center">여러 그록 클라우드를 한곳에서 관리하는 Mac 앱이에요.<br><a href="https://fleet.lumpen.fyi"><b>fleet.lumpen.fyi에서 다운로드</b></a></p>
+<p align="center">여러 그록 클라우드를 한곳에서 관리하는 Mac·Windows 앱이에요.<br><a href="https://fleet.lumpen.fyi"><b>fleet.lumpen.fyi에서 다운로드</b></a></p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/list-dark.webp">
@@ -12,13 +12,15 @@
 - Mac, 리눅스, Windows 기기가 지금 뭘 하는지 한 화면에서 볼 수 있어요.
 - 원하는 기기에서 Grok, Claude, Codex, Gemini에게 일을 시키거나 명령을 실행해요.
 - 그록 대화와 터미널을 앱 안에서 여섯 대까지 나란히 볼 수 있어요.
-- Mac을 덮거나 앱을 꺼도 일은 계속되고, 다시 켜면 답을 받아 와요.
+- 노트북을 덮거나 앱을 꺼도 일은 계속되고, 다시 켜면 답을 받아 와요.
 - Claude Code와 Codex 대화창에서도 그록 기기에 일을 시킬 수 있어요.
 
 ## 필요한 것
 
-- Apple Silicon Mac, macOS 14 이상
+- Apple Silicon Mac(macOS 14 이상)이나 64비트(x64) Windows 10·11 PC
 - Grok Premium 이상 구독과 Grok Build 키(무료나 Plus로는 클라우드 기기를 쓸 수 없어요)
+
+Windows에서 처음 열 때 ‘Windows의 PC 보호’ 창이 뜰 수 있어요. 아직 게시자 인증을 받지 않은 앱이라서예요. [fleet.lumpen.fyi](https://fleet.lumpen.fyi)에서 받은 파일이 맞다면 ‘추가 정보’를 누르고 ‘실행’을 눌러 주세요.
 
 처음 켜면 구독부터 키 만들기, 기기 켜기까지 앱이 순서대로 알려 드려요.
 
@@ -40,7 +42,7 @@
 
 ## English
 
-Grok Fleet is a Mac app for managing several Grok cloud machines in one place: see what each one is doing, give each its own work, and open their screens side by side. It needs an Apple Silicon Mac with macOS 14 or later, a Grok Premium plan or higher, and a Grok Build key. The app is in Korean. Download it at [fleet.lumpen.fyi](https://fleet.lumpen.fyi). This repository is for the introduction and issues only; it does not contain the source code.
+Grok Fleet is a Mac and Windows app for managing several Grok cloud machines in one place: see what each one is doing, give each its own work, and open their screens side by side. It needs an Apple Silicon Mac with macOS 14 or later or a 64-bit (x64) Windows 10 or 11 PC, a Grok Premium plan or higher, and a Grok Build key. The Windows installer is not code-signed yet, so Windows may warn you the first time you open it. The app is in Korean. Download it at [fleet.lumpen.fyi](https://fleet.lumpen.fyi). This repository is for the introduction and issues only; it does not contain the source code.
 
 ---
 
