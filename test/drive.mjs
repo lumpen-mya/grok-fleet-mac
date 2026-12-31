@@ -43,7 +43,7 @@ export async function grok(t, { ms = 300, machines = 2, answer = q => `답: ${q}
         run.updatedAt = new Date().toISOString(); a.files = Object.keys(out).map(f => ({ path: dir + f, updatedAt: '2020-01-01T00:00:00Z' }));
         for (const [f, x] of Object.entries(out)) files.set(`/s3/${encodeURIComponent(dir + f)}`, x);
         run.status = 'FINISHED'; a.status = 'IDLE'; tell(a.id, 'status', { status: 'FINISHED' }); for (const o of run.open) o.end();
-      }, ms);
+      }, typeof ms === 'function' ? ms(q) : ms);
       return send(200, { run });
     }
     const r = a.runs.find(x => x.id === p[4]); return r ? send(200, { ...r, feed: undefined, open: undefined }) : no(404, 'run_not_found');
@@ -76,11 +76,16 @@ export async function launch(t, { dir, base, env = {} }) {
   t?.after(quit);
   for (let n = 0; n < 200 && !port; n++) { await wait(50); try { port = fs.readFileSync(path.join(data, 'DevToolsActivePort'), 'utf8').split('\n')[0]; } catch {} }
   if (!port) throw new Error(`앱이 켜지지 않음\n${log}`);
-  let page; for (let n = 0; n < 100 && !page; n++) { page = (await fetch(`http://127.0.0.1:${port}/json`).then(r => r.json()).catch(() => [])).find(x => x.url.startsWith('fleet://')); if (!page) await wait(50); }
-  const ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
-  let n = 0; const asked = new Map(), errors = []; ws.onmessage = ({ data: d }) => { const m = JSON.parse(d); if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text); if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') errors.push(m.params.entry.text); asked.get(m.id)?.(m); asked.delete(m.id); };
+  let ws, at = null, n = 0; const asked = new Map(), errors = [];
   const cdp = (method, params = {}) => new Promise((ok, no) => { asked.set(++n, m => (m.error ? no(new Error(m.error.message)) : ok(m.result))); ws.send(JSON.stringify({ id: n, method, params })); });
-  await cdp('Runtime.enable'); await cdp('Log.enable');
+  const again = async () => { // to the app's page; after its window was replaced, to the new one
+    let page; for (let i = 0; i < 200 && !page; i++) { page = (await fetch(`http://127.0.0.1:${port}/json`).then(r => r.json()).catch(() => [])).find(x => x.url.startsWith('fleet://') && x.id !== at); if (!page) await wait(50); }
+    if (!page) throw new Error(`새 창이 나오지 않음\n${log.slice(-600)}`); at = page.id; ws?.close(); for (const f of asked.values()) f({ error: { message: 'the window is gone' } }); asked.clear();
+    ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
+    ws.onmessage = ({ data: d }) => { const m = JSON.parse(d); if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text); if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') errors.push(m.params.entry.text); asked.get(m.id)?.(m); asked.delete(m.id); };
+    await cdp('Runtime.enable'); await cdp('Log.enable');
+  };
+  await again();
   const js = async code => { const r = await cdp('Runtime.evaluate', { expression: `(async () => { ${code} })()`, awaitPromise: true, returnByValue: true, userGesture: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? 'page error'); return r.result.value; };
   const text = () => js("return document.body?.innerText ?? ''"), says = async (what, ms = 15_000) => { for (const end = Date.now() + ms; Date.now() < end; await wait(80)) if ((typeof what === 'string' ? (await text()).includes(what) : what.test(await text()))) return; throw new Error(`화면에 「${what}」가 나오지 않음\n---\n${await text()}\n${log.slice(-600)}`); };
   const press = async label => { for (let i = 0; i < 60; i++) { if (await js(`const b = [...document.querySelectorAll('dialog[open] button, dialog[open] summary')].concat(document.querySelector('dialog[open]') ? [] : [...document.querySelectorAll('button, summary')]).find(b => !b.disabled && b.offsetParent && b.innerText.trim().includes(${JSON.stringify(label)})); if (!b) return false; b.click(); return true;`)) return; await wait(80); } throw new Error(`「${label}」 버튼이 없음\n${await text()}`); };
@@ -90,7 +95,7 @@ export async function launch(t, { dir, base, env = {} }) {
     const all = (await fetch(`http://127.0.0.1:${port}/json`).then(r => r.json())).filter(x => x.type === 'page' && !x.url.startsWith('fleet://'));
     return Promise.all(all.map(x => new Promise((ok, no) => { const w = new WebSocket(x.webSocketDebuggerUrl); w.onerror = no; w.onopen = () => w.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: 'JSON.stringify([location.pathname, innerWidth, innerHeight, document.visibilityState])', returnByValue: true } })); w.onmessage = ({ data }) => { const [url, width, height, seen] = JSON.parse(JSON.parse(data).result.result.value); w.close(); ok({ url, width, height, seen: seen === 'visible' }); }; })));
   };
-  return { screens, js, text, says, press, fill, shot, cdp, quit, errors, root, data, p, log: () => log };
+  return { screens, again, js, text, says, press, fill, shot, cdp, quit, errors, root, data, p, log: () => log };
 }
 export async function ready(t, app, machines = 2) { // through the first-start pages
   await app.says('Grok 키를 넣어 주세요'); await app.fill('input[type=password]', GOOD); await app.press('다음'); await app.says('쓸 기기를 골라 주세요'); await app.says('Run uname -a (1)');

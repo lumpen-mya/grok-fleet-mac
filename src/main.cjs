@@ -90,15 +90,19 @@ function finished(name) {
 const orderFile = () => path.join(app.getPath('userData'), 'order.json');
 const inOrder = list => { const ids = read(orderFile()), at = m => { const i = Array.isArray(ids) ? ids.indexOf(m.id) : -1; return i < 0 ? Infinity : i; }; return [...list].sort((a, b) => { const [x, y] = [at(a), at(b)]; return x === y ? 0 : x - y; }); };
 async function look() {
-  const update = fresh?.state() ?? null; if (!who?.source) return { source: null, broken: Boolean(who?.broken), update };
-  try { last = await ask('state'); } catch (e) { last = { ...(last ?? { machines: [], jobs: [] }), error: e.message, key: !refused(e) }; }
+  if (who?.source) try { last = await ask('state'); } catch (e) { last = { ...(last ?? { machines: [], jobs: [] }), error: e.message, key: !refused(e) }; }
+  return shape();
+}
+function shape() { // what is known already, as the page takes it
+  const update = fresh?.state() ?? null; if (!who?.source || !last) return { source: null, broken: Boolean(who?.broken), update };
   const jobs = last.jobs.map(j => ({ ...j, pieces: j.pieces.map(p => p.note ? { ...p, note: soft(p.note) } : p), mine: fs.existsSync(jobFile(j.name)), working: j.working || runs.has(j.name), on: j.working || runs.has(j.name) ? read(jobFile(j.name))?.machines ?? [] : [], wrong: wrong.get(j.name) ?? null, next: later.has(j.name) }));
-  const shown = read(shownFile()); return { source: who.source, home: !(QA && process.env.FLEET_TEST_START === 'list'), shown: Array.isArray(shown) ? shown : [], update, star: Boolean(star?.due() && (QA || win?.isFocused())), machines: inOrder(last.machines).map(m => m.last?.wrong ? { ...m, last: { ...m.last, text: soft(m.last.text) } } : m), jobs, limit: last.limit ?? null, refused: last.key === false, error: last.key === false ? null : last.error && '그록에서 기기 상태를 가져오지 못했어요. 잠시 뒤에 다시 확인할게요.' };
+  const shown = read(shownFile()); return { source: who.source, home: !(QA && process.env.FLEET_TEST_START === 'list'), shown: Array.isArray(shown) ? shown : [], update, star: Boolean(star?.due() && (QA || win?.isFocused())), machines: inOrder(last.machines).map(m => m.last?.wrong ? { ...m, last: { ...m.last, text: soft(m.last.text) } } : m).map(m => (small.on ? news(m) : m)), jobs: small.on ? jobs.map(j => (j.working ? { ...j, given: givenAt(j) } : j)) : jobs, limit: last.limit ?? null, refused: last.key === false, error: last.key === false ? null : last.error && '그록에서 기기 상태를 가져오지 못했어요. 잠시 뒤에 다시 확인할게요.' };
 }
 let looking = null;
 async function push() {
   const s = await (looking ??= look().finally(() => { looking = null; })), text = JSON.stringify(s);
-  if (text !== sent && win && !win.isDestroyed()) { sent = text; win.webContents.send('state', s); }
+  if (small.on && who && (!s.source || s.refused || (!s.machines.length && !last.error))) { if (win) toBig(); else { small.on = false; keepSmall(); } return s; } // nothing to show small without a key or a machine
+  choices(); if (text !== sent && win && !win.isDestroyed()) { sent = text; win.webContents.send('state', s); }
   return s;
 }
 let clock = null;
@@ -147,7 +151,7 @@ async function chromeLogin() {
   for (const [m, v] of views) tellView(m, v); if (!good) throw new Error('크롬 로그인을 가져왔는데 그록에서 다시 로그인하라고 해요. 여기서 한 번만 로그인해 주세요.');
   return true;
 }
-const tellView = (m, v, more = {}) => { if (win && !v.webContents.isDestroyed()) win.webContents.send('view', { id: m, loading: v.webContents.isLoading(), signedOut: signedOut(v), ...more }); };
+const tellView = (m, v, more = {}) => { if (win && views.get(m) === v && !v.webContents.isDestroyed()) win.webContents.send('view', { id: m, loading: v.webContents.isLoading(), signedOut: signedOut(v), ...more }); };
 const MOST = 6; // screens at once
 const shownFile = () => path.join(app.getPath('userData'), 'shown.json'); // the machines the person had side by side, for the next start
 function openViews(list, how) {
@@ -164,6 +168,7 @@ function openViews(list, how) {
   if (how?.keep && want.length > 1 && !want.includes('agents')) fs.writeFileSync(shownFile(), JSON.stringify(want));
   if (want.length === 1 && !how?.type) views.get(want[0]).webContents.focus();
 }
+function closeViews() { const all = [...views.values()]; views.clear(); for (const v of all) { if (win && !win.isDestroyed()) win.contentView.removeChildView(v); v.webContents.close(); } }
 function place(list) {
   const at = new Map((Array.isArray(list) ? list : []).map(b => [b?.id, Object.fromEntries(['x', 'y', 'width', 'height'].map(k => [k, Math.max(0, Math.round(Number(b?.[k]) || 0))]))]));
   for (const [m, v] of views) { const b = at.get(m); v.shown = Boolean(b?.width && b.height); if (v.shown) v.setBounds(b); v.setVisible(v.shown); }
@@ -200,11 +205,21 @@ async function settleIn() {
   try { return app.moveToApplicationsFolder(); } catch { dialog.showErrorBox('옮기지 못했어요', 'Finder에서 Grok Fleet를 응용 프로그램 폴더로 끌어다 놓고 다시 열어 주세요.'); return false; }
 }
 async function showFor(ids) { // asked by another AI: the window comes up to date where it is, not in front
+  if (small.on) return toBig({ behind: true, then: { show: ids, quiet: true } });
   if (!win) { open(); await new Promise(r => win.webContents.once('did-finish-load', r)); await new Promise(r => setTimeout(r, 800)); }
   win.webContents.send('view', { show: ids });
 }
 const OPS = {
-  start: async () => ({ ...(sent ? JSON.parse(sent) : await push()), myaHas: who?.source ? undefined : await key.myaHas() }),
+  start: async () => {
+    const carry = { ...draft, folded: small.folded, then: after }; after = null; if (!small.on) draft = blank(); // handed over once
+    return { ...(sent ? JSON.parse(sent) : await push()), myaHas: who?.source ? undefined : await key.myaHas(), carry };
+  },
+  small: d => toSmall(d), big: go => toBig({ then: go?.job ? { job: job(go.job) } : go?.machine ? { show: [id(go.machine)] } : null }),
+  keep: d => { draft = { ...draft, ...written(d) }; },
+  size: b => { const n = k => { const v = b?.[k]; if (!Number.isFinite(v) || v < 40 || v > 20_000) throw new Error('창 크기가 아니에요.'); return Math.ceil(v); }, [width, height] = [n('width'), n('height')]; if (small.on) { fit(width, height); appear(win); } },
+  fold: yes => { small.folded = yes === true; keepSmall(); if (small.on && !WIN) { win.setWindowButtonVisibility(!small.folded); if (!small.folded) win.setWindowButtonPosition(LIGHTS); } }, // shown again, macOS has put the three buttons in its own place
+  seen: async m => { id(m); for (const j of last?.jobs ?? []) j.pieces.forEach((p, i) => { if (p.machine === m && ENDED.includes(p.status)) known.add(`${j.name}/${i}`); }); await push(); },
+  asked: n => { const j = read(jobFile(job(n))); return String(j?.prompt ?? j?.command ?? read(path.join(ROOT, n, 'state.json'))?.about?.ask ?? ''); }, // the state keeps only its beginning
   setKey: async raw => {
     const v = String(raw ?? '').replace(/\s/g, ''); if (!/^[\x21-\x7e]{10,4096}$/.test(v)) throw new Error('키가 아닌 것 같아요. 다시 확인해 주세요.');
     const w = watch({ key: v }); // tried before it is kept
@@ -241,7 +256,7 @@ const OPS = {
   setLimit: async n => { await ask('setLimit', Number(n)); await push(); }, // work already waiting sees it the next time it looks
   cancel: async n => { job(n); if (await sure('이 일을 멈출까요?', '이미 끝난 답은 남고, 하던 일과 남은 일만 멈춰요.', '멈추기')) await halt(n); },
   joinAi,
-  retry: async n => { job(n); if (!fs.existsSync(jobFile(n))) throw new Error('터미널에서 시킨 일이에요. 터미널에서 다시 실행해 주세요.'); await ask('retry', n); tries.delete(n); run(n); },
+  retry: async n => { job(n); if (!fs.existsSync(jobFile(n))) throw new Error('터미널에서 시킨 일이에요. 터미널에서 다시 실행해 주세요.'); await ask('retry', n); tries.delete(n); redone.set(n, Date.now()); run(n); },
   resume: async n => { job(n); tries.delete(n); run(n); },
   trash: async n => { job(n); if (runs.has(n)) throw new Error('일하는 중에는 지울 수 없어요. 먼저 멈춰 주세요.'); if (await sure('이 기록을 휴지통으로 옮길까요?', '시킨 말과 답, 받은 파일이 함께 옮겨져요.', '휴지통으로 옮기기')) { quiet(n); wrong.delete(n); await shell.trashItem(path.join(ROOT, n)); await push(); } },
   answers: n => ask('answers', job(n)),
@@ -279,37 +294,92 @@ function watchVersions() {
 const boundsFile = () => path.join(app.getPath('userData'), 'window.json');
 function where() {
   const b = read(boundsFile()); if (!b) return { width: 1000, height: 760 };
-  const seen = screen.getAllDisplays().some(({ workArea: w }) => Math.min(b.x + b.width, w.x + w.width) - Math.max(b.x, w.x) >= 64 && b.y >= w.y && b.y <= w.y + w.height - 64);
-  return seen ? b : { width: b.width, height: b.height };
+  return onScreen(b) ? b : { width: b.width, height: b.height };
 }
+const onScreen = b => screen.getAllDisplays().some(({ workArea: w }) => Math.min(b.x + b.width, w.x + w.width) - Math.max(b.x, w.x) >= 64 && b.y >= w.y && b.y <= w.y + w.height - Math.min(64, b.height));
 // Windows draws its own three buttons over the strip at the top.
 const buttons = () => ({ color: '#00000000', symbolColor: nativeTheme.shouldUseDarkColors ? '#eceefb' : '#17182b', height: 52 });
-if (WIN) nativeTheme.on('updated', () => { if (win && !win.isDestroyed()) win.setTitleBarOverlay(buttons()); });
-function open() {
-  win = new BrowserWindow({ ...where(), minWidth: 420, minHeight: 480, show: false, title: 'Grok Fleet', titleBarStyle: 'hidden', ...(WIN ? { titleBarOverlay: buttons() } : { trafficLightPosition: { x: 18, y: 18 } }), backgroundColor: nativeTheme.shouldUseDarkColors ? '#0d0e19' : '#f2f3f8',
-    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: !QA } });
-  let t; const keep = () => { clearTimeout(t); t = setTimeout(() => { if (win && !win.isDestroyed() && !win.isFullScreen()) fs.writeFileSync(boundsFile(), JSON.stringify(win.getNormalBounds())); }, 250); };
-  win.on('resize', keep); win.on('moved', keep); win.on('focus', () => { push().catch(() => {}); });
-  win.on('closed', () => { win = null; for (const v of views.values()) v.webContents.close(); views.clear(); sent = ''; });
-  win.webContents.on('will-navigate', e => e.preventDefault()); win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  if (!QA) win.once('ready-to-show', () => { if (WIN) process.argv.includes('--behind') ? win.minimize() : win.show(); else app.isActive() ? win.show() : win.showInactive(); }); // opened behind another app, it stays behind
-  if (QA && process.env.FLEET_TEST_SEEN) { win.setOpacity(0); win.setFocusable(false); win.setIgnoreMouseEvents(true); win.once('ready-to-show', () => win.showInactive()); } // a window never shown does not lay its views out again; this one cannot be seen or touched
-  win.loadURL('fleet://ui/index.html');
+if (WIN) nativeTheme.on('updated', () => { if (win && !win.isDestroyed() && !small.on) win.setTitleBarOverlay(buttons()); });
+const page = () => ({ preload: path.join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: !QA });
+let aside = process.argv.includes('--behind'); // only the first window is opened behind by that
+const leaving = new Set(); // windows that wait for the next one to be seen, so there is never a moment without any
+function open({ behind = false } = {}) {
+  const w = win = small.on ? smallWindow() : bigWindow(); w.behind = behind;
+  w.on('focus', () => { push().catch(() => {}); });
+  w.on('closed', () => { if (win !== w) return; win = null; closeViews(); sent = ''; }); // one that was replaced has nothing left to clear
+  w.webContents.on('will-navigate', e => e.preventDefault()); w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  if (QA && process.env.FLEET_TEST_SEEN) { w.setOpacity(0); w.setFocusable(false); w.setIgnoreMouseEvents(true); w.once('ready-to-show', () => w.showInactive()); } // a window never shown does not lay its views out again; this one cannot be seen or touched
+  if (!small.on) w.once('ready-to-show', () => appear(w)); setTimeout(() => appear(w), small.on ? 1500 : 5000); // the small one is shown when its page has said how big it is
+  w.loadURL(`fleet://ui/index.html${small.on ? '?small' : ''}`);
 }
+function appear(w) {
+  if (!w || w.out || w.isDestroyed()) return; w.out = true;
+  if (!QA) { if (w.behind) { w.showInactive(); if (!WIN && !app.isActive()) w.blur(); } else if (WIN) aside ? (small.on ? w.showInactive() : w.minimize()) : w.show(); else app.isActive() ? w.show() : w.showInactive(); } // opened behind another app, it stays behind; showInactive() alone lays it over that app's windows, and blur() puts it below them
+  aside = false; for (const old of leaving) if (!old.isDestroyed()) old.destroy(); leaving.clear();
+}
+function bigWindow() {
+  const w = new BrowserWindow({ ...where(), minWidth: 420, minHeight: 480, show: false, title: 'Grok Fleet', titleBarStyle: 'hidden', ...(WIN ? { titleBarOverlay: buttons() } : { trafficLightPosition: { x: 18, y: 18 } }), backgroundColor: nativeTheme.shouldUseDarkColors ? '#0d0e19' : '#f2f3f8', webPreferences: page() });
+  let t; w.keep = () => { clearTimeout(t); if (!w.isDestroyed() && !w.isFullScreen()) fs.writeFileSync(boundsFile(), JSON.stringify(w.getNormalBounds())); }; const soon = () => { clearTimeout(t); t = setTimeout(w.keep, 250); };
+  w.on('resize', soon); w.on('moved', soon); return w;
+}
+
+// ---------- the small window ----------
+// `at` is where the person left it. Its size changes with what it shows, always worked out from there, so it comes back to the same place.
+const small = { on: false, folded: false, at: null }, smallFile = () => path.join(app.getPath('userData'), 'small.json'), WIDE = 320, EDGE = 20, LIGHTS = { x: 13, y: 13 }; // in the middle of the 40 px header
+const keepSmall = () => fs.writeFileSync(smallFile(), JSON.stringify(small));
+function readSmall() { const s = read(smallFile()), b = s?.at; Object.assign(small, { on: s?.on === true, folded: s?.folded === true, at: b && ['x', 'y', 'width', 'height'].every(k => Number.isFinite(b[k])) ? b : null }); if (small.on) known = ended(); }
+const ENDED = ['done', 'failed', 'lost'], redone = new Map(); // job name -> when it was given again
+let known = new Set(); // answers that were there when it went small, or were opened since: `job/piece`
+const ended = () => { let names = []; try { names = fs.readdirSync(ROOT).filter(n => NAME.test(n)); } catch {} return new Set(names.flatMap(n => (read(path.join(ROOT, n, 'state.json'))?.shards ?? []).flatMap((x, i) => (ENDED.includes(x.status) ? [`${n}/${i}`] : [])))); };
+function news(m) {
+  for (const j of last.jobs) j.pieces.forEach((p, i) => { if (!ENDED.includes(p.status)) known.delete(`${j.name}/${i}`); }); // given again: its next answer is a new one
+  const piece = m.last ? last.jobs.find(j => j.name === m.last.job)?.pieces.findLastIndex(p => p.machine === m.id && ENDED.includes(p.status)) ?? -1 : -1; return { ...m, piece, unread: piece >= 0 && !known.has(`${m.last.job}/${piece}`) };
+}
+const givenAt = j => { try { return Math.max(redone.get(j.name) ?? 0, fs.statSync(path.join(ROOT, j.name)).birthtimeMs); } catch { return j.at; } }; // its folder is made when it is given
+// What is typed goes along from one window to the other. It is kept in memory only.
+const blank = () => ({ ai: 'grok', text: '', to: [], pick: null, aim: null }); let draft = blank(), after = null; // after: what the next page does first
+const written = d => ({ ...(['grok', 'claude', 'codex', 'command'].includes(d?.ai) && { ai: d.ai }), ...(typeof d?.text === 'string' && { text: d.text.slice(0, 100_000) }), ...(Array.isArray(d?.to) && { to: d.to.filter(m => MACHINE.test(m)).slice(0, 50) }), ...Object.fromEntries(['pick', 'aim'].filter(k => d?.[k] === null || MACHINE.test(d?.[k])).map(k => [k, d[k]])) });
+const lacking = () => (!who?.source || last?.key === false ? '먼저 키를 넣어 주세요.' : !last?.machines.length ? '쓸 기기를 먼저 골라 주세요.' : null);
+function toSmall(d) {
+  if (small.on) return; const no = lacking(); if (no) throw new Error(no);
+  draft = { ...blank(), ...written(d) }; known = ended(); swap(true);
+}
+function toBig({ then = null, behind = false } = {}) { if (!small.on) return; if (draft.text && draft.aim) draft.to = [draft.aim]; after = then; swap(false, behind); } // words meant for one machine do not become words for all
+function swap(on, behind) { // the new window first: Windows ends the app when there is none
+  const old = win; closeViews(); old?.keep?.(); small.on = on; if (on && !(small.at && onScreen(small.at))) small.at = corner(old); keepSmall();
+  if (old) leaving.add(old); sent = last ? JSON.stringify(shape()) : ''; open({ behind }); choices();
+}
+function corner(big) { const b = big?.getBounds() ?? read(boundsFile()), { workArea: a } = b?.width && Number.isFinite(b.x) ? screen.getDisplayMatching(b) : screen.getPrimaryDisplay(), height = 200; return { x: a.x + a.width - EDGE - WIDE, y: a.y + a.height - EDGE - height, width: WIDE, height }; }
+// The edge nearer to the screen's edge stays where it is, and nothing grows over it.
+function room(width, height) {
+  const { at } = small, { workArea: a } = screen.getDisplayMatching(at), w = Math.min(width, a.width - 40), h = Math.min(height, a.height - 40);
+  const hold = (p, was, now, from, all) => { const q = from + all - p - was < p - from ? p + was - now : p; return Math.round(now > was ? Math.max(from, Math.min(q, from + all - now)) : q); };
+  return { x: hold(at.x, at.width, w, a.x, a.width), y: hold(at.y, at.height, h, a.y, a.height), width: w, height: h };
+}
+function fit(width, height) { win.laid = room(width, height); win.setBounds(win.laid); }
+function smallWindow() {
+  if (!(small.at && onScreen(small.at))) small.at = corner(null); const laid = room(small.at.width, small.at.height);
+  const w = new BrowserWindow({ ...laid, show: false, title: 'Grok Fleet', alwaysOnTop: true, resizable: false, maximizable: false, fullscreenable: false, skipTaskbar: false, acceptFirstMouse: true, ...(WIN ? { frame: false, roundedCorners: true } : { titleBarStyle: 'hidden', trafficLightPosition: LIGHTS }), backgroundColor: nativeTheme.shouldUseDarkColors ? '#171828' : '#ffffff', webPreferences: page() });
+  w.laid = laid; w.setAlwaysOnTop(true, 'floating'); if (!WIN) w.setWindowButtonVisibility(!small.folded);
+  let t; w.on('moved', () => { const b = w.getBounds(); if (['x', 'y', 'width', 'height'].every(k => Math.abs(b[k] - w.laid[k]) < 2)) return; w.laid = small.at = b; clearTimeout(t); t = setTimeout(keepSmall, 250); }); // moved by the person, not by fit()
+  return w;
+}
+let offered = ''; const choices = () => { const now = `${small.on}${small.on || !lacking()}`; if (now !== offered) menu(); }; // the menu says which window comes next, and whether it can
 function menu() {
-  const to = what => () => { win?.webContents.focus(); win?.webContents.send('view', what); };
-  if (WIN) return Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: 'Grok Fleet', submenu: [{ label: '일 시키기', accelerator: 'Ctrl+N', click: to({ compose: true }) }, { label: '설정…', accelerator: 'Ctrl+,', click: to({ settings: true }) }, { role: 'togglefullscreen', label: '전체 화면' }, { role: 'quit', label: '끝내기', accelerator: 'Ctrl+Q' }] }, { role: 'editMenu', label: '편집' }])); // not drawn there: only its keys are used
+  offered = `${small.on}${small.on || !lacking()}`; const mode = { label: small.on ? '큰 창으로 보기' : '작은 창으로 보기', accelerator: 'CmdOrCtrl+Shift+M', enabled: small.on || !lacking(), click: () => (small.on ? toBig() : win ? win.webContents.send('view', { small: true }) : toSmall()) }; // the page brings along what is typed in it
+  const to = what => () => { if (small.on && what.settings) return toBig({ then: what }); win?.webContents.focus(); win?.webContents.send('view', what); };
+  if (WIN) return Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: 'Grok Fleet', submenu: [{ label: '일 시키기', accelerator: 'Ctrl+N', click: to({ compose: true }) }, { label: '설정…', accelerator: 'Ctrl+,', click: to({ settings: true }) }, mode, { role: 'togglefullscreen', label: '전체 화면' }, { role: 'quit', label: '끝내기', accelerator: 'Ctrl+Q' }] }, { role: 'editMenu', label: '편집' }])); // not drawn there: only its keys are used
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'Grok Fleet', submenu: [{ role: 'about', label: 'Grok Fleet에 관하여' }, { label: '업데이트 확인…', click: to({ settings: true, update: true }) }, { type: 'separator' }, { label: '설정…', accelerator: 'Cmd+,', click: to({ settings: true }) }, { type: 'separator' }, { role: 'hide', label: '가리기' }, { role: 'hideOthers', label: '다른 앱 가리기' }, { type: 'separator' }, { role: 'quit', label: '끝내기' }] },
     { label: '일', submenu: [{ label: '일 시키기', accelerator: 'Cmd+N', click: to({ compose: true }) }] },
     { label: '편집', submenu: [{ role: 'undo', label: '실행 취소' }, { role: 'redo', label: '다시 실행' }, { type: 'separator' }, { role: 'cut', label: '오려두기' }, { role: 'copy', label: '복사' }, { role: 'paste', label: '붙여넣기' }, { role: 'selectAll', label: '모두 선택' }] },
-    { label: '윈도우', submenu: [{ role: 'minimize', label: '최소화' }, { role: 'zoom', label: '확대/축소' }, { role: 'togglefullscreen', label: '전체 화면' }, { role: 'close', label: '닫기' }] },
+    { label: '윈도우', submenu: [mode, { type: 'separator' }, { role: 'minimize', label: '최소화' }, { role: 'zoom', label: '확대/축소' }, { role: 'togglefullscreen', label: '전체 화면' }, { role: 'close', label: '닫기' }] },
   ]));
 }
 app.on('second-instance', (_, argv) => { if (argv.includes('--behind')) return; if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } else open(); });
 app.on('activate', () => { if (app.isReady() && !win) open(); });
 app.on('window-all-closed', () => { if (WIN) app.quit(); }); // on a Mac the app stays, so jobs keep being collected, and the menu quits it. On Windows closed means closed: the machines go on, and it catches up when it opens again
-app.on('before-quit', () => { quitting = true; for (const [n, p] of runs) { p.kill(); if (WIN) letGo(n, p.was); } watcher?.stop(); key?.close(); unlisten?.(); });
+app.on('before-quit', () => { quitting = true; if (small.at) keepSmall(); for (const [n, p] of runs) { p.kill(); if (WIN) letGo(n, p.was); } watcher?.stop(); key?.close(); unlisten?.(); });
 // Windows shows notices only from an app whose Start menu entry carries the app's own name for itself.
 const APP_ID = 'com.lumpenop.grokfleet'; if (WIN) app.setAppUserModelId(APP_ID);
 function nameShortcut() {
@@ -327,12 +397,12 @@ app.whenReady().then(async () => {
   powerMonitor.on('resume', () => { for (const n of [...later.keys()]) again(n, 5000); setTimeout(() => fresh?.daily(), 15_000); }); // the line was down because the Mac slept
   const ui = path.join(__dirname, 'ui');
   protocol.handle('fleet', async r => {
-    const u = new URL(r.url), f = { '/index.html': 'text/html', '/app.css': 'text/css', '/app.js': 'text/javascript', '/markdown.js': 'text/javascript', '/os-mac.webp': 'image/webp', '/os-linux.webp': 'image/webp', '/os-windows.webp': 'image/webp' }[u.pathname];
+    const u = new URL(r.url), f = { '/index.html': 'text/html', '/app.css': 'text/css', '/app.js': 'text/javascript', '/markdown.js': 'text/javascript', '/small.js': 'text/javascript', '/os-mac.webp': 'image/webp', '/os-linux.webp': 'image/webp', '/os-windows.webp': 'image/webp' }[u.pathname];
     if (u.hostname !== 'ui' || !f) return new Response('', { status: 404 });
     return new Response((await net.fetch(pathToFileURL(path.join(ui, u.pathname)).href)).body, { headers: { 'Content-Type': f.startsWith('text/') ? `${f}; charset=utf-8` : f, 'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", 'X-Content-Type-Options': 'nosniff' } });
   });
   key = keyStore({ dir: app.getPath('userData'), root: ROOT, safe: safeStorage, ...(QA && { mya: process.env.GROK_FLEET_MYA || '/nonexistent' }) });
   key.onLost = () => { if (!quitting && who?.source === 'mya') setTimeout(() => connect().catch(() => {}), 1000); };
-  star = stars({ file: path.join(app.getPath('userData'), 'star.json') }); watchVersions(); menu(); open(); await connect(); tick();
+  star = stars({ file: path.join(app.getPath('userData'), 'star.json') }); watchVersions(); readSmall(); menu(); open(); await connect(); tick();
   unlisten = listen(app.getPath('userData'), remote({ root: ROOT, look, run: f => OPS.run(f), stop: halt, retry: n => OPS.retry(n), answers: n => ask('answers', n), show: showFor, state: n => (NAME.test(n) ? read(path.join(ROOT, n, 'state.json')) : null), wrong: n => (later.has(n) ? null : wrong.get(n)), busy: n => runs.has(n) }));
 });

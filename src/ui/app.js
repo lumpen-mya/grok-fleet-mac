@@ -1,5 +1,5 @@
 'use strict';
-const $ = id => document.getElementById(id), sheet = $('sheet'), WIN = fleet.win, PC = WIN ? 'PC' : 'Mac'; document.documentElement.classList.toggle('win', WIN);
+const $ = id => document.getElementById(id), sheet = $('sheet'), WIN = fleet.win, PC = WIN ? 'PC' : 'Mac', SMALL = location.search === '?small'; document.documentElement.classList.toggle('win', WIN);
 const el = (tag, props = {}, ...kids) => { const { data, ...rest } = props, n = Object.assign(document.createElement(tag), rest); if (data) Object.assign(n.dataset, data); n.append(...kids.flat().filter(k => k !== null && k !== undefined && k !== false)); return n; };
 const btn = (text, onclick, className = '') => el('button', { type: 'button', className: `btn ${className}`, onclick }, text);
 const call = async (op, ...a) => { const r = await fleet[op](...a); if (r.error) throw new Error(r.error); return r.value; };
@@ -23,6 +23,10 @@ const askAi = j => (j.ask ?? '').replaceAll('{item}', '○○').split('\n')[0].t
 const busy = m => BUSY.includes(m.status) || Boolean(m.now?.working);
 const onNow = m => { const d = m?.now?.doing; if (!d) return ''; const n = Math.floor((Date.now() - d.at) / 60_000); return n < 1 ? d.text : `${d.text} · ${n}분째`; }; // what it is on, and for how long
 
+// Line icons. The buttons that carry one are named in words.
+const LINES = { shrink: 'M13 6.5H9.5V3M9.7 6.3l3.8-3.8M3 9.5h3.5V13M6.3 9.7l-3.8 3.8', grow: 'M9.5 2.5h4v4M13.3 2.7 9.3 6.7M6.5 13.5h-4v-4M2.7 13.3l4-4', fold: 'M4 9.8 8 5.8l4 4', down: 'M4.5 6.2 8 9.7l3.5-3.5', up: 'M8 13V3.4M3.8 7.4 8 3.2l4.2 4.2', check: 'M3.5 8.5 6.7 11.6 12.6 4.8', wrong: 'M8 3.2v6M8 12.6v.1', close: 'M4 4l8 8M12 4l-8 8' };
+const line = name => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path'); s.setAttribute('viewBox', '0 0 16 16'); s.setAttribute('aria-hidden', 'true'); s.classList.add('line'); p.setAttribute('d', LINES[name]); s.append(p); return s; };
+
 // macOS keeps other apps' data shut until it is switched on in its settings; this opens that page.
 const blocked = t => Boolean(t?.includes('‘파일 및 폴더’')), allow = () => btn('설정 열기', () => call('allowChrome'));
 
@@ -35,22 +39,30 @@ function strip() {
     const from = btn(view.taking ? '가져오는 중' : '크롬 로그인 가져오기', async () => { view.taking = true; view.said = null; paint(); try { await call('chromeLogin'); } catch (e) { if (view) view.said = { text: e.message, bad: true, login: true }; } if (view) { view.taking = false; paint(); } }, 'main'); from.disabled = Boolean(view.taking);
     const add = el('button', { type: 'button', className: 'addm', title: '기기 더하기', onclick: adding }, '+'); add.setAttribute('aria-label', '기기 더하기');
     const at = s.querySelector('.chips')?.scrollLeft ?? 0, row = el('div', { className: 'chips', onwheel: e => { if (!e.deltaX) row.scrollLeft += e.deltaY; } }, ...extra.map(p => chip(p)), ...state.machines.map(m => chip(m, busy(m))), ...(ready() ? [add] : []));
-    s.replaceChildren(row, el('span', { className: 'space' }), ...(!WIN && (view.taking || view.panes.some(p => p.signedOut)) ? [from] : []), ...(ready() ? [...newer(), btn('시킨 일', () => back()), btn('설정', () => settings())] : [btn('돌아가기', () => back())])); row.scrollLeft = at;
-  } else if (ready()) s.replaceChildren(...(state.machines.some(m => there(state.machines, m.id)) ? [btn(state.machines.length > 1 ? '← 나란히 보기' : '← 화면 보기', () => side(), 'home')] : []), ...newer(), btn('설정', () => settings()));
+    s.replaceChildren(row, el('span', { className: 'space' }), ...(!WIN && (view.taking || view.panes.some(p => p.signedOut)) ? [from] : []), ...(ready() ? [...newer(), shrink(), btn('시킨 일', () => back()), btn('설정', () => settings())] : [btn('돌아가기', () => back())])); row.scrollLeft = at;
+  } else if (ready()) s.replaceChildren(...(state.machines.some(m => there(state.machines, m.id)) ? [btn(state.machines.length > 1 ? '← 나란히 보기' : '← 화면 보기', () => side(), 'home')] : []), ...newer(), shrink(), btn('설정', () => settings()));
   else s.replaceChildren();
 }
 const newer = () => (state.update?.next ? [btn(`새 버전 ${state.update.next.version}`, () => settings('update'), 'plain')] : []);
+const shrink = () => el('span', { className: 'shrink' }, icon(line('shrink'), '작은 창으로 보기', goSmall));
+const goSmall = () => call('small', { ai: asking.ai, text: asking.text, to: [...asking.to] }).catch(e => { if (view) { view.said = { text: e.message, bad: true }; paint(); } });
 const ready = () => state?.source && !state.refused && step !== 'machines' && state.machines.length > 0;
 
 // ---------- machines' own screens, side by side ----------
 const MOST = 6, asking = { ai: 'grok', text: '', to: new Set() }; // to: the ones picked by their titles; nobody picked means everyone shown
 let first = true, cameFrom = false;
 // The app starts here, with the machines shown last time, or the first four.
-function side({ add = [], type = false } = {}) {
+function side({ add = asking.text ? [...asking.to] : [], type = false } = {}) { // words typed for one machine keep it on the screen, or they would go to all
   const live = state.machines.filter(m => there(state.machines, m.id)), kept = live.filter(m => (state.shown ?? []).includes(m.id)), base = kept.length ? kept : live.slice(0, 4), more = live.filter(m => add.includes(m.id) && !base.includes(m)).slice(0, MOST);
   const list = [...base.slice(0, MOST - more.length), ...more]; if (!list.length) return false; show(inOrder(list), { keep: more.length > 0, type }); return true;
 }
-function begin() { if (!first || view || sheet.open || !ready()) return false; first = false; return state.home && side(); }
+let then = null; // coming from the small window: what was pressed there
+function begin() {
+  if (!first || view || sheet.open || !ready()) return false; first = false; const go = then; then = null;
+  if (go?.show) { const list = go.show.map(id => state.machines.find(m => m.id === id)).filter(Boolean); if (list.length) { show(inOrder(list), { type: Boolean(go.quiet) }); return true; } }
+  if (go?.job) { open.add(go.job); all = state.jobs.findIndex(j => j.name === go.job) >= FEW; render(true); const at = document.querySelector(`[data-key="${CSS.escape(`j:${go.job}`)}"]`); at?.focus({ preventScroll: true }); at?.scrollIntoView({ block: 'nearest' }); return true; }
+  const at = state.home && side({ type: Boolean(go?.settings) }); if (go?.settings) { if (!at) render(true); settings(go.update && 'update'); } return at || Boolean(go?.settings);
+}
 function adding() { cameFrom = true; step = 'machines'; web = null; back(); }
 const typeHere = () => document.querySelector('.ask textarea')?.focus();
 async function show(list, { keep = false, type = false } = {}) {
@@ -396,7 +408,9 @@ function render(force) {
 }
 addEventListener('pointerdown', () => { held = true; }); addEventListener('pointerup', () => { held = false; setTimeout(() => render(), 300); }); addEventListener('pointercancel', () => { held = false; }); addEventListener('blur', () => { held = false; });
 setInterval(() => render(), 30_000);
+if (!SMALL) {
 fleet.onState(s => { if (state && !state.source && s.source) { step = null; web = null; } const was = state; state = s; if (view && (!s.source || s.refused)) { first = true; back(); } settle(was); begin(); render(); drawUpdate?.(); wish(); });
-fleet.onView(v => { if (v.show) { const list = ready() ? v.show.map(id => state.machines.find(m => m.id === id)).filter(Boolean) : []; if (list.length) { sheet.close(); show(inOrder(list)); } return; }
+fleet.onView(v => { if (v.small) return goSmall(); if (v.show) { const list = ready() ? v.show.map(id => state.machines.find(m => m.id === id)).filter(Boolean) : []; if (list.length) { sheet.close(); show(inOrder(list)); } return; }
   if (v.settings || v.compose) { if (!ready() || sheet.open) return; if (v.settings) settings(v.update && 'update'); else if (view) typeHere(); else side({ type: true }); return; } const p = view?.panes.find(x => x.id === v.id); if (!p) return; Object.assign(p, { failed: false }, v); if (view.said?.login && !view.panes.some(x => x.signedOut || x.loading)) view.said = null; paint(); });
-call('start').then(s => { myaHas = Boolean(s.myaHas); state ??= s; if (!state.source) state = s; if (!begin()) render(true); wish(); }).catch(e => { $('main').replaceChildren(el('p', { className: 'note' }, e.message)); });
+call('start').then(({ carry, ...s }) => { myaHas = Boolean(s.myaHas); then = carry.then; Object.assign(asking, { ai: carry.ai, text: carry.text, to: new Set(carry.to) }); state ??= s; if (!state.source) state = s; if (!begin()) render(true); wish(); }).catch(e => { $('main').replaceChildren(el('p', { className: 'note' }, e.message)); });
+}

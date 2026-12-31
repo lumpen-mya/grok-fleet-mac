@@ -216,9 +216,9 @@ function lock(dir) {
 // ---------- how many at once ----------
 // One limit for all that this computer started: jobs in the app, in a terminal, or asked by another AI are counted together. Grok's own limit, by plan, comes on top.
 export const MOST = 8, EACH = { mac: 3, windows: 2 }; // Macs and Windows machines are few and shared out fairly by Grok
-const USUAL = 4, LIMIT = () => path.join(ROOT, 'limit.json'), KINDS = () => path.join(ROOT, 'kinds.json'), readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+const LIMIT = () => path.join(ROOT, 'limit.json'), KINDS = () => path.join(ROOT, 'kinds.json'), readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 const fits = n => Number.isInteger(n) && n >= 1 && n <= MOST;
-export const limit = () => { const n = readJson(LIMIT())?.atOnce; return fits(n) ? n : USUAL; };
+export const limit = () => { const n = readJson(LIMIT())?.atOnce; return fits(n) ? n : MOST; };
 export function setLimit(n) {
   if (!fits(n)) throw new Error(`동시에 일하는 기기는 1~${MOST}대로 정합니다.`);
   fs.mkdirSync(ROOT, { recursive: true, mode: 0o700 }); fs.writeFileSync(LIMIT(), JSON.stringify({ atOnce: n })); return n;
@@ -669,7 +669,7 @@ grok-fleet plan   job.json       보낼 내용만 보여 줍니다(실행 안 �
 grok-fleet run    job.json       나눠서 실행합니다. 멈췄으면 같은 명령으로 이어집니다
                   [--new] 처음부터  [--retry] 실패한 조각만 다시
 grok-fleet machines [add 주소 이름 | remove 주소]   저장한 웹 기기를 봅니다
-grok-fleet limit [1-8]           한 번에 일하는 기기 수를 보거나 바꿉니다(처음 값 4)
+grok-fleet limit [1-8]           한 번에 일하는 기기 수를 보거나 바꿉니다(처음 값 8)
 grok-fleet login  claude|gemini   기기에서 쓸 로그인 값을 그록 Secrets에 넣습니다(화면에 안 보임)
                   [--paste] 이미 받은 값 넣기  [--remove] 지우기
 grok-fleet ui                    기기와 작업을 화면으로 보고, 눌러서 그 기기로 들어갑니다
