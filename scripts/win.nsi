@@ -55,6 +55,7 @@ Function ${UN}WaitForApp
     ${EndIf}
     Goto again
   ${EndIf}
+  RMDir /r "$INSTDIR\new"
   SetErrorLevel 3
   Abort
   free:
@@ -70,6 +71,9 @@ Function .onInit
     MessageBox MB_OK|MB_ICONSTOP "Grok Fleet는 64비트 Windows 10 이상에서 쓸 수 있어요." /SD IDOK
     Abort
   ${EndIf}
+  ; One at a time: an earlier one may still be waiting for the app to be closed. It is let go of when this program ends.
+  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "GrokFleetSetup") p.r0'
+  System::Call 'kernel32::WaitForSingleObject(p r0, i 90000)'
   ${GetParameters} $0
   ClearErrors
   ${GetOptions} $0 "/RUN" $1
@@ -80,7 +84,53 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
+; Puts what was unpacked beside the app in its place, file by file: each takes the old one's place at once. On the stack: the folder, "" for all of it.
+Function PutIn
+  Exch $R0
+  Push $R1
+  Push $R2
+  CreateDirectory "$INSTDIR$R0"
+  FindFirst $R1 $R2 "$INSTDIR\new$R0\*"
+  next:
+  StrCmp $R2 "" done
+  StrCmp $R2 "." more
+  StrCmp $R2 ".." more
+  ${If} ${FileExists} "$INSTDIR\new$R0\$R2\*.*"
+    Push "$R0\$R2"
+    Call PutIn
+  ${Else}
+    StrCpy $1 0
+    try:
+    System::Call 'kernel32::MoveFileExW(w "$INSTDIR\new$R0\$R2", w "$INSTDIR$R0\$R2", i 1) i.r0'
+    ${If} $0 == 0
+      IntOp $1 $1 + 1
+      ${If} $1 < 50 ; a virus scanner may be reading it
+        Sleep 200
+        Goto try
+      ${EndIf}
+      MessageBox MB_OK|MB_ICONSTOP "파일을 바꾸지 못했어요. 컴퓨터를 다시 시작한 뒤 설치해 주세요." /SD IDOK
+      SetErrorLevel 4
+      Abort
+    ${EndIf}
+  ${EndIf}
+  more:
+  FindNext $R1 $R2
+  Goto next
+  done:
+  FindClose $R1
+  Pop $R2
+  Pop $R1
+  Pop $R0
+FunctionEnd
+
 Section
+  Call WaitForApp
+  ; Unpacking takes a while. The old app stays whole meanwhile, for one who opens it again right after closing it.
+  RMDir /r "$INSTDIR\new"
+  SetOverwrite on
+  SetOutPath "$INSTDIR\new"
+  File /r "${FROM}/*.*"
+  SetOutPath "$INSTDIR"
   Call WaitForApp
   ; Claude Code or Codex may be using the small helper right now. A program in use cannot be written over, but it can be moved aside.
   Delete "$INSTDIR\resources\old-*.exe"
@@ -90,9 +140,9 @@ Section
     Delete "$INSTDIR\resources\old-*.exe"
   ${EndIf}
   ReadRegStr $3 HKCU "${UNKEY}" "DisplayVersion"
-  SetOverwrite on
-  SetOutPath "$INSTDIR"
-  File /r "${FROM}/*.*"
+  Push ""
+  Call PutIn
+  RMDir /r "$INSTDIR\new"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${EXE}"
   ${If} $3 == "" ; only the first time: one that was taken off the desktop stays off

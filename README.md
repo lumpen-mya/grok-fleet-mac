@@ -79,4 +79,4 @@ The code is licensed under the [GNU GPL 3.0](LICENSE) only, without any warranty
 
 ---
 
-Grok Fleet는 개인이 만든 앱이에요. xAI, Cursor, Anthropic, OpenAI, Google과는 관계가 없고, 제품 이름과 상표는 각 회사의 것이에요.
+Grok Fleet는 개인이 만든 앱이에요. SpaceXSI, Anthropic, OpenAI, Google과는 관계가 없고, 제품 이름과 상표는 각 회사의 것이에요.

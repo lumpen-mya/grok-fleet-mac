@@ -65,7 +65,7 @@ if (SMALL) (() => {
   // ---------- drawing ----------
   // Rows are written into, not made anew: what is typed, selected, scrolled or held by the keyboard stays.
   function paint() {
-    if (!now?.machines) return; const { machines } = now, on = machines.filter(busy).length;
+    if (!now?.machines || old) return; const { machines } = now, on = machines.filter(busy).length;
     const seen = machines.find(m => m.id === opened); if (!seen) opened = null; else if (!folded && fresh(seen)) { seen.unread = false; call('seen', seen.id).catch(quiet); }
     const news = machines.filter(fresh), bad = news.filter(m => m.last.wrong), good = news.filter(m => !m.last.wrong), rest = on ? `${on}대 일하는 중` : '모두 쉬는 중'; put(count, rest);
     put(says, [good.length > 1 ? `답 ${good.length}개 도착` : good.length ? `${good[0].name} 답 도착` : '', bad.length > 1 ? `${bad.length}개 실패` : bad.length ? `${bad[0].name} 실패` : ''].filter(Boolean).join(' · ') || rest);
@@ -84,16 +84,18 @@ if (SMALL) (() => {
   function turn(yes) { folded = yes; if (yes) opened = null; full.hidden = yes; pill.hidden = !yes; size = ''; paint(); measure(); (yes ? bar : fold).focus({ preventScroll: true }); call('fold', yes).catch(quiet); }
   // The window is as big as what is in it.
   function measure() {
-    const [width, height] = folded ? [Math.ceil(pill.getBoundingClientRect().width), 44] : [320, Math.ceil(head.offsetHeight + list.offsetHeight + foot.offsetHeight)], s = `${width}x${height}`; if (s === size || !begun) return; size = s; call('size', { width, height }).catch(quiet);
+    const [width, height] = folded ? [Math.ceil(pill.getBoundingClientRect().width), 44] : [320, Math.ceil(head.offsetHeight + list.offsetHeight + foot.offsetHeight)], s = `${width}x${height}`; if (s === size || !begun || old) return; size = s; call('size', { width, height }).catch(quiet);
   }
   let begun = false; const watch = new ResizeObserver(measure); for (const n of [list, foot, pill]) watch.observe(n);
   setInterval(paint, 15_000); // the minutes go on
 
-  fleet.onState(s => { now = s; if (s.machines) begun = true; paint(); });
-  fleet.onView(v => { if (v.compose) { if (folded) turn(false); what.focus(); } });
-  call('start').then(({ carry, ...s }) => {
+  let shut = false; // the window had the size of the other page meanwhile
+  fleet.onState(s => { if (halt(s.update)) { shut = true; return; } if (shut) { shut = false; size = ''; if (!waiting) call('fold', folded).catch(quiet); } if (waiting) { waiting = false; return enter(started).catch(quiet); } now = s; if (s.machines) begun = true; paint(); });
+  fleet.onView(v => { if (old) return; if (v.compose) { if (folded) turn(false); what.focus(); } });
+  const started = ({ carry, ...s }) => {
     asks = { ai: carry.ai, text: carry.text }; what.value = asks.text; picked = carry.pick; folded = carry.folded; full.hidden = folded; pill.hidden = !folded; tall();
     what.placeholder = { grok: '시킬 일', claude: 'Claude에게 시킬 일', codex: 'Codex에게 시킬 일', command: '실행할 명령' }[asks.ai]; what.setAttribute('aria-label', what.placeholder);
     if (!now?.machines) now = s; if (now.machines) begun = true; paint();
-  }).catch(e => { begun = true; err.textContent = e.message; err.hidden = false; measure(); });
+  };
+  enter(started).catch(e => { begun = true; err.textContent = e.message; err.hidden = false; measure(); });
 })();

@@ -43,7 +43,7 @@ function strip() {
   } else if (ready()) s.replaceChildren(...(state.machines.some(m => there(state.machines, m.id)) ? [btn(state.machines.length > 1 ? '← 나란히 보기' : '← 화면 보기', () => side(), 'home')] : []), ...newer(), shrink(), btn('설정', () => settings()));
   else s.replaceChildren();
 }
-const newer = () => (state.update?.next ? [btn(`새 버전 ${state.update.next.version}`, () => settings('update'), 'plain')] : []);
+const newer = () => (state.update?.next && state.update.told ? [btn(`새 버전 ${state.update.next.version}`, () => settings('update'), 'plain')] : []);
 const shrink = () => el('span', { className: 'shrink' }, icon(line('shrink'), '작은 창으로 보기', goSmall));
 const goSmall = () => call('small', { ai: asking.ai, text: asking.text, to: [...asking.to] }).catch(e => { if (view) { view.said = { text: e.message, bad: true }; paint(); } });
 const ready = () => state?.source && !state.refused && step !== 'machines' && state.machines.length > 0;
@@ -58,7 +58,7 @@ function side({ add = asking.text ? [...asking.to] : [], type = false } = {}) { 
 }
 let then = null; // coming from the small window: what was pressed there
 function begin() {
-  if (!first || view || sheet.open || !ready()) return false; first = false; const go = then; then = null;
+  if (!first || view || sheet.open || !ready()) return false; first = false; const go = then; then = null; if (go?.list) return false; // it was on the list before it opened itself again
   if (go?.show) { const list = go.show.map(id => state.machines.find(m => m.id === id)).filter(Boolean); if (list.length) { show(inOrder(list), { type: Boolean(go.quiet) }); return true; } }
   if (go?.job) { open.add(go.job); all = state.jobs.findIndex(j => j.name === go.job) >= FEW; render(true); const at = document.querySelector(`[data-key="${CSS.escape(`j:${go.job}`)}"]`); at?.focus({ preventScroll: true }); at?.scrollIntoView({ block: 'nearest' }); return true; }
   const at = state.home && side({ type: Boolean(go?.settings) }); if (go?.settings) { if (!at) render(true); settings(go.update && 'update'); } return at || Boolean(go?.settings);
@@ -350,9 +350,10 @@ function settings(at) {
     }), secret('gemini', 'Gemini API 키', '쓴 만큼 요금이 나가는 키예요. 그록 계정의 Secrets에 보관돼요.'),
     el('section', { className: 'panel' }, el('h3', {}, 'Codex'), el('p', {}, '기기마다 로그인해야 해요. 기기 화면의 터미널에서 codex login --device-auth를 실행해 주세요.')), updatePanel(), el('div', { className: 'end' }, el('span', { className: 'say' }), btn('닫기', () => sheet.close(), 'main')));
   if (at) $(at)?.scrollIntoView({ block: 'center' });
+  const met = () => { const p = $('update'); if (!sheet.open || !state.update?.did || !p || p.getBoundingClientRect().top > sheet.getBoundingClientRect().bottom - 60) return; state.update.did = null; call('updateSeen').catch(() => {}); }; sheet.onscroll = met; met(); // the panel is far down: it counts when it was on the screen
 }
 
-// One button: looks, and when there is a newer version fetches it. Opening the app again puts it in.
+// New versions come by themselves. The one button is for now: it looks, fetches, and opens the app again to put it in.
 let drawUpdate = null;
 function updatePanel() {
   if (!state.update) return ''; const err = errLine(), fine = el('p', { className: 'fine', hidden: true }), now = el('p'), news = el('p', { className: 'news' }), say = t => { fine.textContent = t; fine.hidden = !t; }; let mine = false;
@@ -362,12 +363,13 @@ function updatePanel() {
     t(`${next.version} 받는 중`); await call('updateTake');
   }).then(ok => { mine = false; draw(); if (!ok) err.append(' ', btn('다운로드 페이지 ↗', () => call('link', 'site'), 'plain')); }));
   const draw = () => {
-    const { version, next, step } = state.update; now.textContent = `지금 ${version} 버전을 쓰고 있어요. 새 버전이 있는지는 하루에 한 번 확인하고, 버튼을 눌렀을 때만 받아요.`;
-    news.hidden = !next; news.textContent = next ? `새 버전 ${next.version}${next.notes ? `: ${next.notes}` : ''}` : ''; if (step === 'ready') say('다 받았어요. 앱을 다시 열면 새 버전으로 바뀌어요. 기기에서 하던 일은 계속돼요.');
+    const { version, next, step } = state.update; now.textContent = `지금 ${version} 버전을 쓰고 있어요. 새 버전이 있는지는 하루에 한 번 확인하고 알아서 받아요. 받은 버전은 앱을 끝내거나 한동안 쓰지 않을 때 적용해요.`;
+    news.hidden = !next; news.textContent = next ? `새 버전 ${next.version}${next.notes ? `: ${next.notes}` : ''}` : ''; if (step === 'ready') say('다 받았어요. 앱을 끝내거나 한동안 쓰지 않으면 새 버전으로 바뀌고, 버튼을 누르면 지금 바뀌어요. 기기에서 하던 일은 계속돼요.');
     if (!mine) { go.textContent = step === 'ready' ? '다시 열어 적용' : step === 'fetching' ? `${next.version} 받는 중` : next ? `${next.version} 받기` : '업데이트 확인'; go.disabled = step === 'fetching'; }
   };
   drawUpdate = () => { if (now.isConnected) draw(); }; draw();
-  return el('section', { className: 'panel', id: 'update' }, el('h3', {}, '업데이트'), now, news, el('div', { className: 'row' }, go), fine, err);
+  const { did } = state.update, done = did ? [el('p', { className: 'fine' }, `${did.version}${/[036]$/.test(did.version) ? '으로' : '로'} 업데이트했어요`), did.notes ? el('p', { className: 'news' }, did.notes) : null].filter(Boolean) : []; // said once
+  return el('section', { className: 'panel', id: 'update' }, el('h3', {}, '업데이트'), ...done, now, news, el('div', { className: 'row' }, go), fine, err);
 }
 
 function limitPanel() {
@@ -408,9 +410,32 @@ function render(force) {
 }
 addEventListener('pointerdown', () => { held = true; }); addEventListener('pointerup', () => { held = false; setTimeout(() => render(), 300); }); addEventListener('pointercancel', () => { held = false; }); addEventListener('blur', () => { held = false; });
 setInterval(() => render(), 30_000);
+
+// ---------- too old ----------
+// One page over everything, in both windows. What is under it stays as it is, for when the app may work again.
+let old = null, pressed = false, wrong = ''; const over = el('dialog', { className: 'halt' }), say1 = el('p', { className: 'why' }), how1 = el('p', { className: 'say' }), bar1 = el('div', { className: 'going', ariaHidden: 'true' }, el('i')), err1 = errLine();
+const go1 = btn('', async () => { if (pressed) return; pressed = true; wrong = ''; overdue(); try { await call('updateTake'); await call('updateApply'); } catch (e) { wrong = e.message; pressed = false; } overdue(); }, 'main big'), page1 = btn('다운로드 페이지 열기', () => call('updatePage').catch(() => {}), 'big');
+how1.setAttribute('role', 'status'); over.setAttribute('aria-labelledby', 'halt-title'); document.body.append(over);
+over.append(el('div', { className: 'grab' }, WIN && SMALL ? icon(line('close'), '닫기', () => window.close()) : ''), el('div', { className: 'halted' }, el('h1', { id: 'halt-title' }, '업데이트가 필요해요'), say1, el('p', { className: 'lead' }, '그록 기기에서 하던 일은 계속돼요. 업데이트하면 답을 받아 와요.'), bar1, how1, err1, el('div', { className: 'row' }, go1, page1)));
+over.addEventListener('cancel', e => e.preventDefault()); over.addEventListener('close', () => { if (old && !over.open) over.showModal(); }); // Escape does not get past it
+function overdue() {
+  if (!old) return; const { step, going, stop, failed } = old, on = going || step === 'fetching', bad = on || pressed ? '' : wrong || failed || '';
+  say1.textContent = stop.why; bar1.hidden = !on; err1.textContent = bad; err1.hidden = page1.hidden = !bad; how1.textContent = going ? '앱을 다시 열고 있어요.' : on ? '새 버전을 받고 있어요.' : step === 'ready' ? '새 버전을 다 받았어요.' : ''; how1.hidden = Boolean(bad) || !how1.textContent;
+  go1.disabled = pressed || going; go1.textContent = going ? '다시 여는 중' : pressed ? '받는 중' : bad ? '다시 시도' : '지금 업데이트';
+}
+// Says whether the app is stopped, and shows or takes away the page.
+function halt(update) {
+  old = update?.stop ? update : null; if (!old) { pressed = false; if (over.open) over.close(); return false; }
+  if (old.failed && !old.going && old.step !== 'fetching') pressed = false; if (!over.open) { sheet.close(); over.showModal(); } overdue(); return true;
+}
+// Asked before the app opens itself again: something open or typed here, also words kept for later, would be lost.
+const inUse = () => sheet.open || step === 'machines' || Boolean(view?.panes.some(p => p.id === 'agents')) || [asking.text, draft.what, draft.items].some(t => t.trim()) || [...document.querySelectorAll('input:not([type=checkbox], [type=number]), textarea')].some(n => n.value.trim());
+let waiting = false, entered = false; // waiting: stopped before the page had begun; entered: it knows what to show first, which a state that comes earlier does not say
+const enter = async begin => { if (halt(await call('updateState'))) waiting = true; else await begin(await call('start')); };
 if (!SMALL) {
-fleet.onState(s => { if (state && !state.source && s.source) { step = null; web = null; } const was = state; state = s; if (view && (!s.source || s.refused)) { first = true; back(); } settle(was); begin(); render(); drawUpdate?.(); wish(); });
-fleet.onView(v => { if (v.small) return goSmall(); if (v.show) { const list = ready() ? v.show.map(id => state.machines.find(m => m.id === id)).filter(Boolean) : []; if (list.length) { sheet.close(); show(inOrder(list)); } return; }
+fleet.onState(s => { if (halt(s.update)) return; if (waiting) { waiting = false; return enter(started).catch(() => {}); } if (!entered) { state = s; return; } if (state && !state.source && s.source) { step = null; web = null; } const was = state; state = s; if (view && (!s.source || s.refused)) { first = true; back(); } settle(was); begin(); render(); drawUpdate?.(); wish(); });
+fleet.onView(v => { if (old) return; if (v.small) return goSmall(); if (v.show) { const list = ready() ? v.show.map(id => state.machines.find(m => m.id === id)).filter(Boolean) : []; if (list.length) { sheet.close(); show(inOrder(list)); } return; }
   if (v.settings || v.compose) { if (!ready() || sheet.open) return; if (v.settings) settings(v.update && 'update'); else if (view) typeHere(); else side({ type: true }); return; } const p = view?.panes.find(x => x.id === v.id); if (!p) return; Object.assign(p, { failed: false }, v); if (view.said?.login && !view.panes.some(x => x.signedOut || x.loading)) view.said = null; paint(); });
-call('start').then(({ carry, ...s }) => { myaHas = Boolean(s.myaHas); then = carry.then; Object.assign(asking, { ai: carry.ai, text: carry.text, to: new Set(carry.to) }); state ??= s; if (!state.source) state = s; if (!begin()) render(true); wish(); }).catch(e => { $('main').replaceChildren(el('p', { className: 'note' }, e.message)); });
+const started = ({ carry, ...s }) => { entered = true; myaHas = Boolean(s.myaHas); then = carry.then; Object.assign(asking, { ai: carry.ai, text: carry.text, to: new Set(carry.to) }); state ??= s; if (!state.source) state = s; if (!begin()) render(true); wish(); };
+enter(started).catch(e => { $('main').replaceChildren(el('p', { className: 'note' }, e.message)); });
 }

@@ -1,6 +1,6 @@
 const { app, autoUpdater, BrowserWindow, WebContentsView, Menu, Notification, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell, utilityProcess } = require('electron');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { pathToFileURL } = require('node:url');
-const { keyStore } = require('./key.cjs'), { toJob } = require('./job.cjs'), { fromChrome, putIn, landed, HOME, say } = require('./chrome.cjs'), { remote, listen } = require('./remote.cjs'), { find, passingPlace, how: started, CMD } = require('./find.cjs'), { updates } = require('./update.cjs'), { execFile, spawn } = require('node:child_process');
+const { keyStore } = require('./key.cjs'), { toJob } = require('./job.cjs'), { fromChrome, putIn, landed, HOME, say } = require('./chrome.cjs'), { remote, listen } = require('./remote.cjs'), { find, passingPlace, how: started, CMD } = require('./find.cjs'), { updates, atRest, cameBack } = require('./update.cjs'), { execFile, execFileSync, spawn } = require('node:child_process');
 
 const WIN = process.platform === 'win32', PC = WIN ? 'PC' : 'Mac';
 const QA = !app.isPackaged && process.env.GROK_FLEET_QA === '1'; // tests: the window stays hidden and nothing is opened outside
@@ -12,7 +12,10 @@ const LINKS = { key: 'https://grok.com/dashboard/api-keys', plans: 'https://grok
 const FEED = app.isPackaged ? `${LINKS.site}${WIN ? 'releases-win.json' : 'releases.json'}` : QA && process.env.FLEET_TEST_FEED;
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'fleet', privileges: { standard: true, secure: true } }]);
-if (!app.requestSingleInstanceLock()) app.quit();
+const alone = app.requestSingleInstanceLock(); if (!alone) app.quit();
+const versions = () => path.join(app.getPath('userData'), 'update.json'), back = alone && !process.argv.includes('--self-test') ? cameBack(versions()) : null; // opened again by itself, with a new version
+let backstage = Boolean(back) && !WIN && !QA; if (backstage) app.setActivationPolicy('accessory'); // macOS brings what Squirrel opens to the front, but not an app of this kind. It is an ordinary one again as soon as its window is there
+const onStage = () => { if (backstage) { backstage = false; app.setActivationPolicy('regular'); } };
 
 let fresh = null, unlisten = null, win = null, key = null, who = null, watcher = null, sent = '', last = null, quitting = false;
 const views = new Map(); // machine id -> its Grok screen
@@ -33,7 +36,7 @@ const ask = (op, arg) => { if (!who?.source) throw new Error('먼저 키를 넣�
 
 async function connect() {
   watcher?.stop(); watcher = null; who = await key.open(); last = null; sent = '';
-  if (who.source) pickUp();
+  if (who.source && !stopped) pickUp();
   await push();
 }
 const refused = e => e.status === 401 || e.status === 403;
@@ -41,7 +44,7 @@ const refused = e => e.status === 401 || e.status === 403;
 // ---------- jobs ----------
 const jobFile = name => path.join(ROOT, name, 'job.json');
 function run(name, more = {}) {
-  if (runs.has(name)) return;
+  if (runs.has(name) || stopped) return;
   const p = fork(), began = Date.now(); let end = null; p.on('spawn', () => { p.was = p.pid; });
   quiet(name); runs.set(name, p); wrong.delete(name);
   p.postMessage(start({ role: 'run', file: jobFile(name), ...more }));
@@ -90,18 +93,18 @@ function finished(name) {
 const orderFile = () => path.join(app.getPath('userData'), 'order.json');
 const inOrder = list => { const ids = read(orderFile()), at = m => { const i = Array.isArray(ids) ? ids.indexOf(m.id) : -1; return i < 0 ? Infinity : i; }; return [...list].sort((a, b) => { const [x, y] = [at(a), at(b)]; return x === y ? 0 : x - y; }); };
 async function look() {
-  if (who?.source) try { last = await ask('state'); } catch (e) { last = { ...(last ?? { machines: [], jobs: [] }), error: e.message, key: !refused(e) }; }
+  if (who?.source && !stopped) try { last = await ask('state'); } catch (e) { last = { ...(last ?? { machines: [], jobs: [] }), error: e.message, key: !refused(e) }; }
   return shape();
 }
 function shape() { // what is known already, as the page takes it
-  const update = fresh?.state() ?? null; if (!who?.source || !last) return { source: null, broken: Boolean(who?.broken), update };
+  const update = fresh?.state() ?? null; if (stopped) return { source: null, update }; if (!who?.source || !last) return { source: null, broken: Boolean(who?.broken), update };
   const jobs = last.jobs.map(j => ({ ...j, pieces: j.pieces.map(p => p.note ? { ...p, note: soft(p.note) } : p), mine: fs.existsSync(jobFile(j.name)), working: j.working || runs.has(j.name), on: j.working || runs.has(j.name) ? read(jobFile(j.name))?.machines ?? [] : [], wrong: wrong.get(j.name) ?? null, next: later.has(j.name) }));
   const shown = read(shownFile()); return { source: who.source, home: !(QA && process.env.FLEET_TEST_START === 'list'), shown: Array.isArray(shown) ? shown : [], update, star: Boolean(star?.due() && (QA || win?.isFocused())), machines: inOrder(last.machines).map(m => m.last?.wrong ? { ...m, last: { ...m.last, text: soft(m.last.text) } } : m).map(m => (small.on ? news(m) : m)), jobs: small.on ? jobs.map(j => (j.working ? { ...j, given: givenAt(j) } : j)) : jobs, limit: last.limit ?? null, refused: last.key === false, error: last.key === false ? null : last.error && '그록에서 기기 상태를 가져오지 못했어요. 잠시 뒤에 다시 확인할게요.' };
 }
 let looking = null;
 async function push() {
-  const s = await (looking ??= look().finally(() => { looking = null; })), text = JSON.stringify(s);
-  if (small.on && who && (!s.source || s.refused || (!s.machines.length && !last.error))) { if (win) toBig(); else { small.on = false; keepSmall(); } return s; } // nothing to show small without a key or a machine
+  const s = stopped ? shape() : await (looking ??= look().finally(() => { looking = null; })), text = JSON.stringify(s);
+  if (small.on && who && !stopped && (!s.source || s.refused || (!s.machines.length && !last.error))) { if (win) toBig(); else { small.on = false; keepSmall(); } return s; } // nothing to show small without a key or a machine
   choices(); if (text !== sent && win && !win.isDestroyed()) { sent = text; win.webContents.send('state', s); }
   return s;
 }
@@ -155,7 +158,7 @@ const tellView = (m, v, more = {}) => { if (win && views.get(m) === v && !v.webC
 const MOST = 6; // screens at once
 const shownFile = () => path.join(app.getPath('userData'), 'shown.json'); // the machines the person had side by side, for the next start
 function openViews(list, how) {
-  const want = [...new Set(Array.isArray(list) ? list : [])].slice(0, MOST).map(m => (m === 'agents' ? m : id(m)));
+  const want = [...new Set(Array.isArray(list) ? list : [])].slice(0, MOST).map(m => (m === 'agents' ? m : id(m))); side = want;
   for (const m of want.filter(m => !views.has(m))) {
     const v = new WebContentsView({ webPreferences: { session: webSession(), sandbox: true, contextIsolation: true, nodeIntegration: false } }), wc = v.webContents;
     v.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#0d0e19' : '#ffffff'); guard(wc); v.setVisible(false);
@@ -168,7 +171,8 @@ function openViews(list, how) {
   if (how?.keep && want.length > 1 && !want.includes('agents')) fs.writeFileSync(shownFile(), JSON.stringify(want));
   if (want.length === 1 && !how?.type) views.get(want[0]).webContents.focus();
 }
-function closeViews() { const all = [...views.values()]; views.clear(); for (const v of all) { if (win && !win.isDestroyed()) win.contentView.removeChildView(v); v.webContents.close(); } }
+let side = []; // the machines on the page now
+function closeViews() { side = []; const all = [...views.values()]; views.clear(); for (const v of all) { if (win && !win.isDestroyed()) win.contentView.removeChildView(v); v.webContents.close(); } }
 function place(list) {
   const at = new Map((Array.isArray(list) ? list : []).map(b => [b?.id, Object.fromEntries(['x', 'y', 'width', 'height'].map(k => [k, Math.max(0, Math.round(Number(b?.[k]) || 0))]))]));
   for (const [m, v] of views) { const b = at.get(m); v.shown = Boolean(b?.width && b.height); if (v.shown) v.setBounds(b); v.setVisible(v.shown); }
@@ -176,7 +180,7 @@ function place(list) {
 
 // ---------- asked by the page ----------
 const id = v => { if (!MACHINE.test(v)) throw new Error('기기 주소가 아니에요.'); return v; }, job = v => { if (!NAME.test(v) || !fs.existsSync(path.join(ROOT, v, 'state.json'))) throw new Error('그런 일을 찾을 수 없어요.'); return v; };
-const sure = async (message, detail, button, forGood) => (QA ? process.env.FLEET_TEST_SURE !== 'no' : (await dialog.showMessageBox(win, { type: forGood ? 'warning' : 'question', message, detail, buttons: [button, '취소'], defaultId: forGood ? 1 : 0, cancelId: 1 })).response === 0); // what cannot be undone is not what Return does
+const sure = async (message, detail, button, forGood) => ((QA ? process.env.FLEET_TEST_SURE !== 'no' : (await dialog.showMessageBox(win, { type: forGood ? 'warning' : 'question', message, detail, buttons: [button, '취소'], defaultId: forGood ? 1 : 0, cancelId: 1 })).response === 0) && !stopped); // what cannot be undone is not what Return does
 const change = async f => { const list = await ask('saved'); await ask('remember', f(list)); return push(); };
 const halt = async n => { await runs.get(n)?.stopNow(); quiet(n); wrong.delete(n); await ask('cancel', n); await push(); };
 // Tells Claude Code or Codex about this app, with their own command. Only when the person presses the button.
@@ -193,7 +197,7 @@ async function joinAi(which) {
 }
 // Windows lends no hidden terminal to read the token from, so Claude's own sign-in opens in a window the person sees and copies from.
 async function claudeWindow() {
-  const at = await find('claude'); if (!at) throw new Error('NO_CLAUDE'); if (QA) return null;
+  const at = await find('claude'); if (!at) throw new Error('NO_CLAUDE'); signing = Date.now(); if (QA) return null;
   const env = withPath(at.PATH); for (const k of ['GROK_BUILD_API_KEY', 'GROK_BUILD_BASE_URL']) delete env[k];
   spawn(CMD, ['/d', '/s', '/c', `"start "Claude" cmd.exe /d /k ""${at.bin}" setup-token""`], { env, windowsVerbatimArguments: true, windowsHide: true, stdio: 'ignore' }).on('error', () => {}).unref(); return null;
 }
@@ -246,7 +250,7 @@ const OPS = {
     const j = toJob(form, await ask('saved')), first = j.name; for (let n = 2; fs.existsSync(path.join(ROOT, j.name)); n++) j.name = `${first}-${n}`; // two in the same second
     const dir = path.join(ROOT, j.name); fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(jobFile(j.name), JSON.stringify(j, null, 1), { mode: 0o600, flag: 'wx' });
-    try { await ask('plan', jobFile(j.name)); } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw new Error(e.message.replace(/^job\.json: /, '')); }
+    try { await ask('plan', jobFile(j.name)); if (stopped) throw new Error(OLD); } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw new Error(e.message.replace(/^job\.json: /, '')); }
     run(j.name); return j.name;
   },
   runEach: async form => { // the same words to every machine picked, one job each
@@ -262,9 +266,9 @@ const OPS = {
   answers: n => ask('answers', job(n)),
   reveal: n => { const d = path.join(ROOT, job(n), 'out'); if (!fs.existsSync(d)) throw new Error('아직 받은 파일이 없어요.'); if (!QA) shell.openPath(d); },
   login: () => (WIN ? claudeWindow() : ask('login')), stopLogin: () => ask('stopLogin'),
-  secret: (ai, v) => { if (!['claude', 'gemini'].includes(ai)) throw new Error('넣을 수 없는 값이에요.'); return ask('secret', [ai, v]); },
+  secret: (ai, v) => { if (!['claude', 'gemini'].includes(ai)) throw new Error('넣을 수 없는 값이에요.'); if (ai === 'claude') signing = 0; return ask('secret', [ai, v]); },
   open: openViews, place,
-  back: () => { place([]); win.webContents.focus(); push(); },
+  back: () => { side = []; place([]); win.webContents.focus(); push(); },
   reload: m => { const v = views.get(m); if (v) signedOut(v) ? v.webContents.loadURL(v.wanted).catch(() => {}) : v.webContents.reload(); }, // from the sign-in site, back to the machine
   chromeLogin,
   allowChrome: () => { if (!QA) shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders'); },
@@ -273,21 +277,58 @@ const OPS = {
   starShown: () => star.shown(), starGo: () => { star.over(); outside(LINKS.star); },
   updateLook: () => fresh.look(),
   updateTake: () => { if (app.isPackaged && passingPlace(app.getPath('exe'))) throw new Error('먼저 앱을 응용 프로그램 폴더로 옮겨 주세요. 그다음에 받을 수 있어요.'); return fresh.take(); },
-  updateApply: () => { quitting = true; try { fresh.apply(); } catch (e) { quitting = false; throw e; } }, // the machines go on; their answers are collected when it opens again
+  updateApply: () => fresh.apply(), // the machines go on; their answers are collected when it opens again
+  updateState: () => fresh?.state() ?? null, updateSeen: () => fresh.seen(), updatePage: () => outside(LINKS.site),
   link: k => { if (Object.hasOwn(LINKS, k)) outside(LINKS[k]); },
 };
+const OPEN = ['updateLook', 'updateTake', 'updateApply', 'updateState', 'updateSeen', 'updatePage'], OLD = '먼저 Grok Fleet 앱을 업데이트해 주세요.'; // all that a stopped app still does
+let asked = 0;
 ipcMain.handle('fleet', async (e, op, ...a) => {
   if (e.sender !== win?.webContents || !e.senderFrame?.url.startsWith('fleet://ui/') || !Object.hasOwn(OPS, op)) return { error: '허용되지 않은 요청이에요.' };
-  try { return { value: await OPS[op](...a) }; } catch (x) { return { error: soft(x?.message ?? x).slice(0, 400) }; } // a value, because Electron would put its own words around a thrown one
+  if (stopped && !OPEN.includes(op)) return { error: OLD };
+  asked++; try { return { value: await OPS[op](...a) }; } catch (x) { return { error: soft(x?.message ?? x).slice(0, 400) }; } finally { asked--; } // a value, because Electron would put its own words around a thrown one
 });
 
 // ---------- new versions ----------
 function watchVersions() {
   if (!FEED) return;
-  fresh = updates({ version: app.getVersion(), feed: FEED, file: path.join(app.getPath('userData'), 'update.json'), squirrel: QA ? require(process.env.FLEET_TEST_SQUIRREL) : WIN ? require('./win-update.cjs').winUpdater({ dir: path.join(app.getPath('userData'), 'update'), fetch: (u, o) => net.fetch(u, o), quit: () => app.quit() }) : autoUpdater, changed: () => push().catch(() => {}),
+  const squirrel = QA ? require(process.env.FLEET_TEST_SQUIRREL) : WIN ? require('./win-update.cjs').winUpdater({ dir: path.join(app.getPath('userData'), 'update'), fetch: (u, o) => net.fetch(u, o), quit: () => app.quit() }) : autoUpdater;
+  squirrel.on('error', () => fresh.slipped()); // one that comes while it is put in; the others are heard where it is fetched
+  fresh = updates({ version: (QA && process.env.FLEET_TEST_VERSION) || app.getVersion(), feed: FEED, file: versions(), squirrel, can: fits, online: () => QA || net.isOnline(), rest: resting, hold, changed: () => { gate(); push().catch(() => {}); },
+    note: () => ({ closed: !win, low: Boolean(win?.isMinimized()), show: side }), bye: yes => { quitting = yes; if (!yes && !win) open({ behind: true }); },
     get: async url => { const r = await net.fetch(url, { credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10_000) }); if (!r.ok) throw new Error(r.status); return r.text(); }, // nothing about this Mac or the person goes along
     found: n => tell('Grok Fleet 새 버전이 나왔어요', `설정의 ‘업데이트’에서 ${n.version} 버전을 받을 수 있어요.`) });
-  setTimeout(() => fresh.daily(), QA ? 0 : 10_000).unref?.(); setInterval(() => fresh.daily(), 60 * MINUTE).unref?.(); // looked at every hour, so a Mac that sleeps a lot still gets its one look a day
+  gate(); setTimeout(() => fresh.daily(), QA || stopped ? 0 : 10_000).unref?.(); setInterval(() => fresh.daily(), 60 * MINUTE).unref?.(); // looked at every hour, so a Mac that sleeps a lot still gets its one look a day
+  setInterval(() => fresh.idle(), MINUTE).unref?.();
+}
+// Can a new version be put in here without asking for anything? For a folder that is not this person's, Squirrel would ask for an administrator's password.
+function fits() {
+  if (!app.isPackaged) return !process.env.FLEET_TEST_PLACE; const exe = app.getPath('exe'), at = path.join(exe, '../../..'); if (passingPlace(exe)) return false;
+  try { if (!WIN) for (const d of [at, path.dirname(at)]) fs.accessSync(d, fs.constants.W_OK); return true; } catch { return false; }
+}
+const APP_ID = 'com.lumpenop.grokfleet';
+// Squirrel's helper has the fetched version already and starts when this app is gone. It moves the old app away before the new one comes, so it must not be cut off in between: its job is taken back, and the next start fetches again.
+function hold() { if (QA) return fs.writeFileSync(`${process.env.FLEET_TEST_LOG}.held`, ''); if (!WIN) try { execFileSync('/bin/launchctl', ['remove', `${APP_ID}.ShipIt`], { timeout: 3000, stdio: 'ignore' }); } catch {} }
+let down = 0; const goingDown = () => down > 0 && Date.now() - down < 60 * 60_000; // the computer shuts down or the person logs out. Another app may have stopped that, so it is not believed for ever
+// ---------- at rest ----------
+let signing = 0; const mcp = { calls: new Set(), at: 0 }; // signing: when Claude's sign-in was opened in a window of its own (Windows), which nothing tells the end of
+const TYPED = `[...document.querySelectorAll('input, textarea, [contenteditable]:not([contenteditable=false])')].some(n => (n.tagName !== 'INPUT' || /^(text|search|email|url|tel|password|number)$/.test(n.type)) && !n.readOnly && !n.disabled && n.getClientRects().length > 0 && (n.value ?? n.innerText ?? '').trim() !== '')`;
+const now = typed => ({ typed: typed || draft.text.trim() !== '', focused: Boolean(BrowserWindow.getFocusedWindow()) || (!QA && !WIN && app.isActive()), idle: QA ? Number(read(process.env.FLEET_TEST_IDLE)) || 0 : powerMonitor.getSystemIdleTime(), asked: asked > 0, work: runs.size + later.size > 0, signing: Date.now() - signing < 10 * MINUTE, calls: mcp.calls.size, called: (Date.now() - mcp.at) * (60_000 / MINUTE), windows: BrowserWindow.getAllWindows().some(w => w !== win), leaving: goingDown() });
+async function resting() {
+  if (!atRest(now(false))) return false; let t; const late = new Promise(ok => { t = setTimeout(ok, 3000, [true]); }), frames = [...views.values()].flatMap(v => v.webContents.mainFrame.framesInSubtree); // a page that does not answer may hold something
+  const typed = await Promise.race([late, Promise.all([win ? win.webContents.executeJavaScript('inUse()') : false, ...frames.map(f => f.executeJavaScript(TYPED))]).catch(() => [true])]); clearTimeout(t);
+  return atRest(now(typed.some(Boolean))); // once more: something may have begun meanwhile
+}
+// ---------- too old ----------
+let stopped = false, halting = null; const tall = () => 300 + 21 * Math.max(0, Math.ceil(fresh.state().stop.why.length / 20) - 2); // the small window, as high as the reason needs
+// Below the lowest version allowed: nothing is started, followed or shown any more. The machines go on, and what they did is collected once the app may work again.
+function gate() {
+  const yes = Boolean(fresh?.state().stop); if (yes === stopped) return; stopped = yes;
+  if (yes) {
+    for (const end of mcp.calls) end(); place([]); for (const w of BrowserWindow.getAllWindows()) if (w !== win && !leaving.has(w)) w.close(); for (const n of [...later.keys()]) quiet(n); halting = Promise.all([...runs.values()].map(p => p.stopNow()));
+    if (win && small.on) { if (!WIN) { win.setWindowButtonVisibility(true); win.setWindowButtonPosition(LIGHTS); } fit(WIDE, tall()); appear(win); }
+  } else Promise.resolve(halting).then(() => { if (!stopped && who?.source) pickUp(); push().catch(() => {}); });
+  if (offered) choices();
 }
 
 // ---------- window ----------
@@ -305,17 +346,17 @@ let aside = process.argv.includes('--behind'); // only the first window is opene
 const leaving = new Set(); // windows that wait for the next one to be seen, so there is never a moment without any
 function open({ behind = false } = {}) {
   const w = win = small.on ? smallWindow() : bigWindow(); w.behind = behind;
-  w.on('focus', () => { push().catch(() => {}); });
+  w.on('focus', () => { push().catch(() => {}); }); for (const e of ['query-session-end', 'session-end']) w.on(e, () => { down = Date.now(); }); // Windows says it to its windows
   w.on('closed', () => { if (win !== w) return; win = null; closeViews(); sent = ''; }); // one that was replaced has nothing left to clear
   w.webContents.on('will-navigate', e => e.preventDefault()); w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   if (QA && process.env.FLEET_TEST_SEEN) { w.setOpacity(0); w.setFocusable(false); w.setIgnoreMouseEvents(true); w.once('ready-to-show', () => w.showInactive()); } // a window never shown does not lay its views out again; this one cannot be seen or touched
-  if (!small.on) w.once('ready-to-show', () => appear(w)); setTimeout(() => appear(w), small.on ? 1500 : 5000); // the small one is shown when its page has said how big it is
+  if (!small.on || stopped) w.once('ready-to-show', () => appear(w)); setTimeout(() => appear(w), small.on ? 1500 : 5000); // the small one is shown when its page has said how big it is
   w.loadURL(`fleet://ui/index.html${small.on ? '?small' : ''}`);
 }
 function appear(w) {
   if (!w || w.out || w.isDestroyed()) return; w.out = true;
-  if (!QA) { if (w.behind) { w.showInactive(); if (!WIN && !app.isActive()) w.blur(); } else if (WIN) aside ? (small.on ? w.showInactive() : w.minimize()) : w.show(); else app.isActive() ? w.show() : w.showInactive(); } // opened behind another app, it stays behind; showInactive() alone lays it over that app's windows, and blur() puts it below them
-  aside = false; for (const old of leaving) if (!old.isDestroyed()) old.destroy(); leaving.clear();
+  if (!QA) { if (w.behind) { if (back?.low && aside) w.minimize(); else { w.showInactive(); if (!WIN && (backstage || !app.isActive())) w.blur(); } } else if (WIN) aside ? (small.on ? w.showInactive() : w.minimize()) : w.show(); else app.isActive() ? w.show() : w.showInactive(); } // opened behind another app, it stays behind; showInactive() alone lays it over that app's windows, and blur() puts it below them
+  onStage(); aside = false; for (const old of leaving) if (!old.isDestroyed()) old.destroy(); leaving.clear();
 }
 function bigWindow() {
   const w = new BrowserWindow({ ...where(), minWidth: 420, minHeight: 480, show: false, title: 'Grok Fleet', titleBarStyle: 'hidden', ...(WIN ? { titleBarOverlay: buttons() } : { trafficLightPosition: { x: 18, y: 18 } }), backgroundColor: nativeTheme.shouldUseDarkColors ? '#0d0e19' : '#f2f3f8', webPreferences: page() });
@@ -358,16 +399,16 @@ function room(width, height) {
 }
 function fit(width, height) { win.laid = room(width, height); win.setBounds(win.laid); }
 function smallWindow() {
-  if (!(small.at && onScreen(small.at))) small.at = corner(null); const laid = room(small.at.width, small.at.height);
+  if (!(small.at && onScreen(small.at))) small.at = corner(null); const laid = stopped ? room(WIDE, tall()) : room(small.at.width, small.at.height);
   const w = new BrowserWindow({ ...laid, show: false, title: 'Grok Fleet', alwaysOnTop: true, resizable: false, maximizable: false, fullscreenable: false, skipTaskbar: false, acceptFirstMouse: true, ...(WIN ? { frame: false, roundedCorners: true } : { titleBarStyle: 'hidden', trafficLightPosition: LIGHTS }), backgroundColor: nativeTheme.shouldUseDarkColors ? '#171828' : '#ffffff', webPreferences: page() });
-  w.laid = laid; w.setAlwaysOnTop(true, 'floating'); if (!WIN) w.setWindowButtonVisibility(!small.folded);
+  w.laid = laid; w.setAlwaysOnTop(true, 'floating'); if (!WIN) w.setWindowButtonVisibility(!small.folded || stopped);
   let t; w.on('moved', () => { const b = w.getBounds(); if (['x', 'y', 'width', 'height'].every(k => Math.abs(b[k] - w.laid[k]) < 2)) return; w.laid = small.at = b; clearTimeout(t); t = setTimeout(keepSmall, 250); }); // moved by the person, not by fit()
   return w;
 }
-let offered = ''; const choices = () => { const now = `${small.on}${small.on || !lacking()}`; if (now !== offered) menu(); }; // the menu says which window comes next, and whether it can
+let offered = ''; const choices = () => { const now = `${small.on}${!stopped && (small.on || !lacking())}`; if (now !== offered) menu(); }; // the menu says which window comes next, and whether it can
 function menu() {
-  offered = `${small.on}${small.on || !lacking()}`; const mode = { label: small.on ? '큰 창으로 보기' : '작은 창으로 보기', accelerator: 'CmdOrCtrl+Shift+M', enabled: small.on || !lacking(), click: () => (small.on ? toBig() : win ? win.webContents.send('view', { small: true }) : toSmall()) }; // the page brings along what is typed in it
-  const to = what => () => { if (small.on && what.settings) return toBig({ then: what }); win?.webContents.focus(); win?.webContents.send('view', what); };
+  offered = `${small.on}${!stopped && (small.on || !lacking())}`; const mode = { label: small.on ? '큰 창으로 보기' : '작은 창으로 보기', accelerator: 'CmdOrCtrl+Shift+M', enabled: !stopped && (small.on || !lacking()), click: () => (small.on ? toBig() : win ? win.webContents.send('view', { small: true }) : toSmall()) }; // the page brings along what is typed in it
+  const to = what => () => { if (stopped) return win?.show(); if (small.on && what.settings) return toBig({ then: what }); win?.webContents.focus(); win?.webContents.send('view', what); };
   if (WIN) return Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: 'Grok Fleet', submenu: [{ label: '일 시키기', accelerator: 'Ctrl+N', click: to({ compose: true }) }, { label: '설정…', accelerator: 'Ctrl+,', click: to({ settings: true }) }, mode, { role: 'togglefullscreen', label: '전체 화면' }, { role: 'quit', label: '끝내기', accelerator: 'Ctrl+Q' }] }, { role: 'editMenu', label: '편집' }])); // not drawn there: only its keys are used
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'Grok Fleet', submenu: [{ role: 'about', label: 'Grok Fleet에 관하여' }, { label: '업데이트 확인…', click: to({ settings: true, update: true }) }, { type: 'separator' }, { label: '설정…', accelerator: 'Cmd+,', click: to({ settings: true }) }, { type: 'separator' }, { role: 'hide', label: '가리기' }, { role: 'hideOthers', label: '다른 앱 가리기' }, { type: 'separator' }, { role: 'quit', label: '끝내기' }] },
@@ -379,9 +420,10 @@ function menu() {
 app.on('second-instance', (_, argv) => { if (argv.includes('--behind')) return; if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } else open(); });
 app.on('activate', () => { if (app.isReady() && !win) open(); });
 app.on('window-all-closed', () => { if (WIN) app.quit(); }); // on a Mac the app stays, so jobs keep being collected, and the menu quits it. On Windows closed means closed: the machines go on, and it catches up when it opens again
+app.on('will-quit', () => fresh?.quit({ leaving: goingDown() })); // put in once the app is gone, which then stays closed
 app.on('before-quit', () => { quitting = true; if (small.at) keepSmall(); for (const [n, p] of runs) { p.kill(); if (WIN) letGo(n, p.was); } watcher?.stop(); key?.close(); unlisten?.(); });
 // Windows shows notices only from an app whose Start menu entry carries the app's own name for itself.
-const APP_ID = 'com.lumpenop.grokfleet'; if (WIN) app.setAppUserModelId(APP_ID);
+if (WIN) app.setAppUserModelId(APP_ID);
 function nameShortcut() {
   if (!app.isPackaged) return; const f = path.join(app.getPath('appData'), 'Microsoft/Windows/Start Menu/Programs/Grok Fleet.lnk');
   try { const l = shell.readShortcutLink(f); if (l.target.toLowerCase() === process.execPath.toLowerCase() && l.appUserModelId !== APP_ID) shell.writeShortcutLink(f, 'update', { ...l, appUserModelId: APP_ID }); } catch {}
@@ -394,6 +436,7 @@ app.whenReady().then(async () => {
   if (QA) app.dock?.hide();
   if (WIN) nameShortcut();
   if (await settleIn()) return; // it opens again from there
+  powerMonitor.on('shutdown', () => { down = Date.now(); }); // on a Mac, also when the person logs out
   powerMonitor.on('resume', () => { for (const n of [...later.keys()]) again(n, 5000); setTimeout(() => fresh?.daily(), 15_000); }); // the line was down because the Mac slept
   const ui = path.join(__dirname, 'ui');
   protocol.handle('fleet', async r => {
@@ -403,6 +446,10 @@ app.whenReady().then(async () => {
   });
   key = keyStore({ dir: app.getPath('userData'), root: ROOT, safe: safeStorage, ...(QA && { mya: process.env.GROK_FLEET_MYA || '/nonexistent' }) });
   key.onLost = () => { if (!quitting && who?.source === 'mya') setTimeout(() => connect().catch(() => {}), 1000); };
-  star = stars({ file: path.join(app.getPath('userData'), 'star.json') }); watchVersions(); readSmall(); menu(); open(); await connect(); tick();
-  unlisten = listen(app.getPath('userData'), remote({ root: ROOT, look, run: f => OPS.run(f), stop: halt, retry: n => OPS.retry(n), answers: n => ask('answers', n), show: showFor, state: n => (NAME.test(n) ? read(path.join(ROOT, n, 'state.json')) : null), wrong: n => (later.has(n) ? null : wrong.get(n)), busy: n => runs.has(n) }));
+  star = stars({ file: path.join(app.getPath('userData'), 'star.json') }); watchVersions(); readSmall(); menu();
+  if (back) { aside = true; if (!small.on) { const show = back.show.filter(m => MACHINE.test(m)).slice(0, MOST); after = show.length ? { show, quiet: true } : { list: true }; } } // as it was before it opened itself again
+  if (back?.closed) setTimeout(onStage, 3000); else open({ behind: Boolean(back) && !WIN }); await connect(); tick();
+  // Another AI at work here is work too, and a stopped app has one answer for all of them.
+  const heard = tools => Object.fromEntries(Object.entries(tools).map(([k, f]) => [k, async a => { if (stopped) throw new Error(OLD); let end; const cut = new Promise((_, no) => { end = () => no(new Error(OLD)); }); mcp.calls.add(end); try { return await Promise.race([f(a), cut]); } finally { mcp.calls.delete(end); mcp.at = Date.now(); } }]));
+  unlisten = listen(app.getPath('userData'), heard(remote({ root: ROOT, look, run: f => OPS.run(f), stop: halt, retry: n => OPS.retry(n), answers: n => ask('answers', n), show: showFor, state: n => (NAME.test(n) ? read(path.join(ROOT, n, 'state.json')) : null), wrong: n => (later.has(n) ? null : wrong.get(n)), busy: n => runs.has(n) })));
 });
