@@ -10,7 +10,7 @@ function winUpdater({ dir, fetch, quit, start = (f, args) => spawn(f, args, { de
     if (url.origin !== new URL(feed).origin || !/^\d+\.\d+\.\d+$/.test(to.version) || !/^[0-9a-f]{64}$/.test(to.sha256) || !(to.size > 0 && to.size < MOST)) throw new Error('not a list of versions');
     fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, `Grok-Fleet-Setup-${to.version}.exe`), out = fs.createWriteStream(file, { flags: 'wx' }), broken = new Promise((_, no) => out.on('error', no)); broken.catch(() => {}); let size = 0;
-    try { for await (const part of (await get(url.href, 20 * 60_000)).body) { size += part.length; if (size > to.size) throw new Error('too long'); if (!out.write(part)) await Promise.race([new Promise(ok => out.once('drain', ok)), broken]); } await Promise.race([new Promise(ok => out.end(ok)), broken]); } finally { out.destroy(); }
+    try { for await (const part of (await get(url.href, 20 * 60_000)).body) { size += part.length; if (size > to.size) throw new Error('too long'); if (!out.write(part)) await Promise.race([new Promise(ok => out.once('drain', ok)), broken]); } await Promise.race([new Promise(ok => out.end(ok)), broken]); } finally { if (!out.closed) await new Promise(ok => { out.once('close', ok); out.destroy(); }); } // let go of the file for sure, or trying again at once finds it there
     if (size !== to.size || sha(file) !== to.sha256) { fs.rmSync(file, { force: true }); throw new Error('not the file in the list'); }
     got = { file, sha256: to.sha256 };
   }

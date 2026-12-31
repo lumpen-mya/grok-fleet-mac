@@ -18,7 +18,7 @@
 ## 필요한 것
 
 - Apple Silicon Mac(macOS 14 이상)이나 64비트(x64) Windows 10·11 PC
-- Grok Premium 이상 구독과 Grok Build 키(무료나 Plus로는 클라우드 기기를 쓸 수 없어요)
+- 그록 프리미엄 이상 요금제와 Grok Build 키. 앱은 무료고 오픈소스예요.
 
 Windows에서 처음 열 때 ‘Windows의 PC 보호’ 창이 뜰 수 있어요. 아직 게시자 인증을 받지 않은 앱이라서예요. [fleet.lumpen.fyi](https://fleet.lumpen.fyi)에서 받은 파일이 맞다면 ‘추가 정보’를 누르고 ‘실행’을 눌러 주세요.
 
@@ -32,7 +32,7 @@ Windows에서 처음 열 때 ‘Windows의 PC 보호’ 창이 뜰 수 있어요
 | macOS 26, Apple Silicon | Ubuntu 24.04 | Windows Server 2022 |
 | 6코어, 메모리 10GB, 디스크 105GB | 4코어, 메모리 16GB, 디스크 254GB | 4코어, 메모리 16GB, 디스크 256GB |
 
-최대 8대까지 동시에 일을 시킬 수 있어요. 그중 Mac은 3대, Windows는 2대까지예요. 화면과 사양은 2026년 12월에 직접 찍고 재 본 거라 달라질 수 있어요.
+최대 8대까지 동시에 일을 시킬 수 있어요. 맥 3대, 리눅스 3대, 윈도우 2대면 **38개 코어, 메모리 110GB, 디스크 1.6TB**예요. 화면과 사양은 2026년 12월에 직접 찍고 재 본 거라 달라질 수 있어요.
 
 ## 문의
 
@@ -50,7 +50,7 @@ npm start
 ```
 
 - 크롬에서 로그인 가져오기와 Claude Code·Codex 연결까지 쓰려면 `node scripts/native.mjs`를 한 번 실행해 주세요. Mac에서는 Xcode 명령줄 도구가, Windows에서는 Go가 필요해요. 크롬에서 가져오기는 서명된 앱에서만 돼요.
-- 테스트는 `npm test`로 돌려요. 진짜 그록에는 연결하지 않고, 테스트용 가짜 서버만 써요.
+- 테스트는 `npm test`로 돌려요. 처음이라면 먼저 `node node_modules/electron/install.js`로 Electron을 받아 두세요. 진짜 그록에는 연결하지 않고, 테스트용 가짜 서버만 써요.
 - Mac 설치 파일은 `npm run pack`으로 만들어요. 본인의 Apple Developer ID가 필요해요. Windows 설치 파일은 Mac에서 `npm run pack-win`으로 만들고, Go와 makensis가 필요해요.
 
 | 폴더 | 내용 |

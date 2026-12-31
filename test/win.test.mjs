@@ -17,6 +17,7 @@ test('a new version: only the very file in the list is taken, and it is started 
   const go = more => { for (const k of Object.keys(box)) delete box[k]; Object.assign(box, more); return new Promise(ok => { const end = r => { u.removeAllListeners(); ok(r); }; u.on('update-downloaded', () => end('ready')); u.on('error', e => end(e.message)); u.checkForUpdates(); }); };
   assert.throws(() => u.quitAndInstall());
   for (const [bad, say] of [[{ sha256: 'a'.repeat(64) }, /not the file/], [{ size: file.length - 1 }, /too long/], [{ size: file.length + 1 }, /not the file/], [{ url: 'https://evil.example/a.exe' }, /not a list/], [{ url: `${base}/away` }, /./], [{ version: '../../x' }, /not a list/]]) { assert.match(await go(bad), say); assert.throws(() => u.quitAndInstall()); }
+  for (let i = 0; i < 25; i++) { await go({ url: `${base}/away` }); assert.equal(await go({}), 'ready', 'again right after a failure'); }
   assert.equal(await go({}), 'ready'); u.quitAndInstall(); assert.deepEqual(seen, { started: [['Grok-Fleet-Setup-0.2.0.exe', ['/S', '/RUN']]], quits: 1 });
   fs.appendFileSync(path.join(dir, 'Grok-Fleet-Setup-0.2.0.exe'), 'x'); assert.throws(() => u.quitAndInstall(), /바뀌었어요/); assert.equal(seen.quits, 1);
 });

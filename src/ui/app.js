@@ -372,11 +372,12 @@ function joinPanel() {
 
 // ---------- a star, once in a while ----------
 let wishing = null;
+const hub = () => { const n = el('div', { className: 'hub' }, el('span', {}, 'grok-fleet-mac'), el('b', {}, '☆ Star')); n.setAttribute('aria-hidden', 'true'); return n; }; // what to press on GitHub, drawn small
 function wish() { // over the list only, a moment after the person came to it, and never over something else
   clearTimeout(wishing); const free = () => state?.star && !view && !sheet.open && step !== 'machines' && ready() && !held && !String(getSelection()).length; if (!free()) return;
   wishing = setTimeout(() => {
     if (!free()) return; state.star = false; call('starShown');
-    openSheet('Grok Fleet, 잘 쓰고 계신가요?', el('p', { className: 'wish' }, '마음에 드셨다면 GitHub에서 별 하나 눌러 주세요. 앱을 계속 만드는 데 큰 힘이 돼요.'), el('div', { className: 'end' }, el('span', { className: 'say' }), btn('다음에 할게요', () => sheet.close(), 'plain'), btn('별 누르러 가기 ↗', () => { call('starGo'); sheet.close(); }, 'main')));
+    openSheet('Grok Fleet, 잘 쓰고 계신가요?', el('p', { className: 'wish' }, '마음에 드셨다면 응원해 주세요. 앱을 계속 만드는 데 큰 힘이 돼요.'), hub(), el('p', { className: 'wish' }, 'GitHub가 열리면 로그인하고 오른쪽 위 ‘Star’ 버튼을 눌러 주세요.'), el('div', { className: 'end' }, el('span', { className: 'say' }), btn('다음에 할게요', () => sheet.close(), 'plain'), btn('응원하러 가기 ↗', () => { call('starGo'); sheet.close(); }, 'main')));
   }, 1500);
 }
 addEventListener('focus', wish);

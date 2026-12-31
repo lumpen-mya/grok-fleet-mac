@@ -3,13 +3,16 @@
 D="$HOME/.fleet/$FLEET_JOB/$FLEET_SHARD"
 mkdir -p "$D/state" "$D/out"
 export FLEET_STATE_DIR="$D/state" FLEET_OUT_DIR="$D/out"
-alive() { [ -f "$D/pid" ] && ps -ww -p "$(cat "$D/pid")" -o command= 2>/dev/null | grep -qF "$D/cmd.sh"; }
+# Git Bash on Windows has /proc but its ps knows no -o, and it has no pkill: asked that way, a running job looked dead there and was started a second time next to itself.
+line() { if [ -r "/proc/$1/cmdline" ]; then tr '\0' ' ' < "/proc/$1/cmdline"; else ps -ww -p "$1" -o command=; fi 2>/dev/null; }
+alive() { [ -f "$D/pid" ] && line "$(cat "$D/pid")" | grep -qF "$D/cmd.sh"; }
+stop() { if command -v pkill >/dev/null; then pkill -P "$1"; else for P in /proc/[0-9]*; do [ "$(cat "$P/ppid" 2>/dev/null)" = "$1" ] && kill "${P#/proc/}"; done; fi; kill "$1"; }
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 cd "$ROOT" || exit 74
 # A machine is used again and again: another run (tag before the dash) starts clean, a retry (after the dash) keeps its saved state.
 WAS="$(cat "$D/tag" 2>/dev/null)"
 if [ "$WAS" != "$FLEET_TAG" ]; then
-  if alive; then pkill -P "$(cat "$D/pid")"; kill "$(cat "$D/pid")"; fi
+  if alive; then stop "$(cat "$D/pid")" 2>/dev/null; fi
   rm -rf "$D/exit" "$D/exit.tmp" "$D/ended" "$D/began" "$D/pid" "$D/starts" "$D/log" "$D/ref" "$D/out" "/opt/cursor/artifacts/fleet/$FLEET_JOB/shard-$FLEET_SHARD" "$ROOT/artifacts/fleet/$FLEET_JOB/shard-$FLEET_SHARD"
   [ "${WAS%-*}" = "${FLEET_TAG%-*}" ] || rm -rf "$D/state"
   mkdir -p "$D/state" "$D/out"
