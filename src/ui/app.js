@@ -61,7 +61,7 @@ function begin() {
   if (!first || view || sheet.open || !ready()) return false; first = false; const go = then; then = null; if (go?.list) return false; // it was on the list before it opened itself again
   if (go?.show) { const list = go.show.map(id => state.machines.find(m => m.id === id)).filter(Boolean); if (list.length) { show(inOrder(list), { type: Boolean(go.quiet) }); return true; } }
   if (go?.job) { open.add(go.job); all = state.jobs.findIndex(j => j.name === go.job) >= FEW; render(true); const at = document.querySelector(`[data-key="${CSS.escape(`j:${go.job}`)}"]`); at?.focus({ preventScroll: true }); at?.scrollIntoView({ block: 'nearest' }); return true; }
-  const at = state.home && side({ type: Boolean(go?.settings) }); if (go?.settings) { if (!at) render(true); settings(go.update && 'update'); } return at || Boolean(go?.settings);
+  const at = (state.home || go?.compose) && side({ type: Boolean(go?.settings || go?.compose) }); if (go?.settings) { if (!at) render(true); settings(go.update && 'update'); } return at || Boolean(go?.settings);
 }
 function adding() { cameFrom = true; step = 'machines'; web = null; back(); }
 const typeHere = () => document.querySelector('.ask textarea')?.focus();
@@ -344,7 +344,7 @@ function settings(at) {
   const take = btn('크롬 로그인 가져오기', () => doing(take, werr, async t => { wfine.hidden = true; t('macOS가 물으면 허용해 주세요'); await call('chromeLogin'); tell('가져왔어요. 이제 기기를 누르면 로그인된 화면이 열려요.'); }).then(() => { if (!werr.hidden && blocked(werr.textContent)) werr.append(' ', allow()); }), 'main'), leave = btn('이 앱에서 로그아웃', () => doing(leave, werr, async () => { wfine.hidden = true; await call('webLogout'); tell(WIN ? '로그아웃했어요.' : '로그아웃했어요. 크롬 로그인은 그대로예요.'); }));
   openSheet('설정', el('section', { className: 'panel' }, el('h3', {}, 'Grok 키'), el('p', {}, KEY[state.source] ?? ''), el('div', { className: 'row' }, change), kerr),
     el('section', { className: 'panel' }, el('h3', {}, '그록 화면 로그인'), el('p', {}, `기기를 눌렀을 때 나오는 그록 화면의 로그인이에요. ${WIN ? '기기를 열고 그 화면에서 한 번 로그인하면 계속 유지돼요.' : '크롬에서 그록 로그인만 가져오고, 다른 사이트 로그인은 읽지 않아요. macOS가 물어보면 ‘허용’을 눌러 주세요.'}`), el('div', { className: 'row' }, WIN ? null : take, leave), wfine, werr),
-    limitPanel(), joinPanel(), secret('claude', '이미 받은 토큰 붙여넣기', `${WIN ? '버튼을 누르면 명령 창이 열려요. 브라우저에서 로그인하고, 명령 창에 나온 토큰을 복사해서 아래에 붙여넣어 주세요.' : '브라우저에서 로그인하고 허용을 누르면 토큰이 알아서 들어가요.'} 그록 계정의 Secrets에 보관되고, 이미 켜 둔 기기에는 적용되지 않아요.`, (err, fine, done) => {
+    headlessPanel(), limitPanel(), joinPanel(), secret('claude', '이미 받은 토큰 붙여넣기', `${WIN ? '버튼을 누르면 명령 창이 열려요. 브라우저에서 로그인하고, 명령 창에 나온 토큰을 복사해서 아래에 붙여넣어 주세요.' : '브라우저에서 로그인하고 허용을 누르면 토큰이 알아서 들어가요.'} 그록 계정의 Secrets에 보관되고, 이미 켜 둔 기기에는 적용되지 않아요.`, (err, fine, done) => {
       const go = btn('Claude 로그인', async () => { fine.hidden = true; quit.hidden = false; await doing(go, err, async t => { t('브라우저에서 로그인해 주세요'); const r = await call('login'); if (r) done(r); else { fine.textContent = '명령 창을 열었어요. 나온 토큰을 아래에 붙여넣어 주세요.'; fine.hidden = false; } }); quit.hidden = true; if (err.textContent === 'NO_CLAUDE') { err.textContent = `이 ${PC}에 Claude Code가 없어요. 먼저 설치해 주세요. `; err.append(btn('설치 안내 ↗', () => call('link', 'claude'), 'plain')); } }, 'main');
       const quit = btn('취소', () => call('stopLogin'), 'plain'); quit.hidden = true; return el('div', { className: 'row' }, go, quit);
     }), secret('gemini', 'Gemini API 키', '쓴 만큼 요금이 나가는 키예요. 그록 계정의 Secrets에 보관돼요.'),
@@ -353,24 +353,36 @@ function settings(at) {
   const met = () => { const p = $('update'); if (!sheet.open || !state.update?.did || !p || p.getBoundingClientRect().top > sheet.getBoundingClientRect().bottom - 60) return; state.update.did = null; call('updateSeen').catch(() => {}); }; sheet.onscroll = met; met(); // the panel is far down: it counts when it was on the screen
 }
 
-// New versions come by themselves. The one button is for now: it looks, fetches, and opens the app again to put it in.
+// On a Mac the app can run without a window. What the switch says follows the menu bar icon, where it can be turned off too.
+let drawHeadless = null;
+function headlessPanel() {
+  if (state.headless === undefined) return ''; const err = errLine();
+  const on = el('input', { type: 'checkbox', className: 'switch', onchange: async () => { err.hidden = true; on.disabled = true; try { await call('headless', on.checked); state.headless = on.checked; } catch (e) { on.checked = !on.checked; err.textContent = e.message; err.hidden = false; } on.disabled = false; } }), draw = () => { on.checked = state.headless; }; on.setAttribute('role', 'switch'); on.setAttribute('aria-label', '창 없이 실행');
+  drawHeadless = () => { if (on.isConnected && !on.disabled) draw(); }; draw();
+  return el('section', { className: 'panel' }, el('div', { className: 'row flip' }, el('h3', {}, '창 없이 실행'), on), el('p', {}, '창을 닫으면 Dock에서도 사라지고 메뉴 막대에만 남아요. 다음에 켤 때도 창이 열리지 않아요. 창은 메뉴 막대 아이콘에서 열 수 있어요.'), err);
+}
+
+// New versions come by themselves. One button looks now; the other is there when there is a newer one: it fetches it, and opens the app again to put it in.
 let drawUpdate = null;
+function when(at, now = Date.now()) { // a day is a day of the calendar
+  const d = new Date(at), n = new Date(now), day = k => new Date(n.getFullYear(), n.getMonth(), n.getDate() + k).getTime(), h = d.getHours(), time = `${h < 12 ? '오전' : '오후'} ${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return now >= at && now - at < 60_000 ? '방금' : at >= day(0) && at < day(1) ? `오늘 ${time}에` : at >= day(-1) && at < day(0) ? `어제 ${time}에` : `${d.getMonth() + 1}월 ${d.getDate()}일에`;
+}
 function updatePanel() {
-  if (!state.update) return ''; const err = errLine(), fine = el('p', { className: 'fine', hidden: true }), now = el('p'), news = el('p', { className: 'news' }), say = t => { fine.textContent = t; fine.hidden = !t; }; let mine = false;
-  const go = btn('', () => doing(go, err, async t => {
-    mine = true; say(''); if (state.update.step === 'ready') { t('다시 여는 중'); return call('updateApply'); }
-    t('확인하는 중'); const { next } = await call('updateLook'); if (!next) return say('지금 최신 버전을 쓰고 있어요.');
-    t(`${next.version} 받는 중`); await call('updateTake');
-  }).then(ok => { mine = false; draw(); if (!ok) err.append(' ', btn('다운로드 페이지 ↗', () => call('link', 'site'), 'plain')); }));
+  if (!state.update) return ''; const err = errLine(), fine = el('p', { className: 'fine', hidden: true }), now = el('p'), news = el('p', { className: 'news' }), last = el('span', { className: 'last' }); let mine = false; last.setAttribute('role', 'status');
+  const failed = ok => { draw(); if (!ok) err.append(' ', btn('다운로드 페이지 ↗', () => call('link', 'site'), 'plain')); };
+  const look = btn('업데이트 확인', () => { const p = doing(look, err, async () => { state.update = await call('updateLook'); }); draw(); return p.then(failed); });
+  const take = btn('', () => { mine = true; return doing(take, err, async t => { if (state.update.step === 'ready') { t('다시 여는 중'); return call('updateApply'); } t(`${state.update.next.version} 받는 중`); state.update = await call('updateTake'); }).then(ok => { mine = false; failed(ok); }); }, 'main'), more = el('div', { className: 'row' }, take);
   const draw = () => {
-    const { version, next, step } = state.update; now.textContent = `지금 ${version} 버전을 쓰고 있어요. 새 버전이 있는지는 하루에 한 번 확인하고 알아서 받아요. 받은 버전은 앱을 끝내거나 한동안 쓰지 않을 때 적용해요.`;
-    news.hidden = !next; news.textContent = next ? `새 버전 ${next.version}${next.notes ? `: ${next.notes}` : ''}` : ''; if (step === 'ready') say('다 받았어요. 앱을 끝내거나 한동안 쓰지 않으면 새 버전으로 바뀌고, 버튼을 누르면 지금 바뀌어요. 기기에서 하던 일은 계속돼요.');
-    if (!mine) { go.textContent = step === 'ready' ? '다시 열어 적용' : step === 'fetching' ? `${next.version} 받는 중` : next ? `${next.version} 받기` : '업데이트 확인'; go.disabled = step === 'fetching'; }
+    const { version, next, step, looked, looking } = state.update; now.textContent = `지금 ${version} 버전을 쓰고 있어요.`; last.textContent = looking || look.disabled ? '확인하는 중' : looked ? `최신 버전 ${looked.version} · ${when(looked.at)} 확인` : '아직 확인한 적이 없어요';
+    news.hidden = more.hidden = !next; news.textContent = next ? `새 버전 ${next.version}${next.notes ? `: ${next.notes}` : ''}` : ''; fine.hidden = step !== 'ready'; fine.textContent = '다 받았어요. 앱을 끝내거나 한동안 쓰지 않으면 새 버전으로 바뀌고, 버튼을 누르면 지금 바뀌어요. 기기에서 하던 일은 계속돼요.';
+    if (!mine && next) { take.textContent = step === 'ready' ? '다시 열어 적용' : step === 'fetching' ? `${next.version} 받는 중` : `${next.version} 받기`; take.disabled = step === 'fetching'; }
   };
   drawUpdate = () => { if (now.isConnected) draw(); }; draw();
   const { did } = state.update, done = did ? [el('p', { className: 'fine' }, `${did.version}${/[036]$/.test(did.version) ? '으로' : '로'} 업데이트했어요`), did.notes ? el('p', { className: 'news' }, did.notes) : null].filter(Boolean) : []; // said once
-  return el('section', { className: 'panel', id: 'update' }, el('h3', {}, '업데이트'), ...done, now, news, el('div', { className: 'row' }, go), fine, err);
+  return el('section', { className: 'panel', id: 'update' }, el('h3', {}, '업데이트'), ...done, now, el('p', {}, '새 버전은 알아서 받고, 앱을 끝내거나 한동안 쓰지 않을 때 바꿔요.'), el('div', { className: 'row look' }, look, last), news, more, fine, err);
 }
+setInterval(() => drawUpdate?.(), 15_000); // the minutes go on, and the day may change
 
 function limitPanel() {
   if (!state.limit) return ''; const { atOnce: now, most, each } = state.limit, err = errLine(), fine = el('p', { className: 'fine', hidden: true });
@@ -433,7 +445,7 @@ const inUse = () => sheet.open || step === 'machines' || Boolean(view?.panes.som
 let waiting = false, entered = false; // waiting: stopped before the page had begun; entered: it knows what to show first, which a state that comes earlier does not say
 const enter = async begin => { if (halt(await call('updateState'))) waiting = true; else await begin(await call('start')); };
 if (!SMALL) {
-fleet.onState(s => { if (halt(s.update)) return; if (waiting) { waiting = false; return enter(started).catch(() => {}); } if (!entered) { state = s; return; } if (state && !state.source && s.source) { step = null; web = null; } const was = state; state = s; if (view && (!s.source || s.refused)) { first = true; back(); } settle(was); begin(); render(); drawUpdate?.(); wish(); });
+fleet.onState(s => { if (halt(s.update)) return; if (waiting) { waiting = false; return enter(started).catch(() => {}); } if (!entered) { state = s; return; } if (state && !state.source && s.source) { step = null; web = null; } const was = state; state = s; if (view && (!s.source || s.refused)) { first = true; back(); } settle(was); begin(); render(); drawUpdate?.(); drawHeadless?.(); wish(); });
 fleet.onView(v => { if (old) return; if (v.small) return goSmall(); if (v.show) { const list = ready() ? v.show.map(id => state.machines.find(m => m.id === id)).filter(Boolean) : []; if (list.length) { sheet.close(); show(inOrder(list)); } return; }
   if (v.settings || v.compose) { if (!ready() || sheet.open) return; if (v.settings) settings(v.update && 'update'); else if (view) typeHere(); else side({ type: true }); return; } const p = view?.panes.find(x => x.id === v.id); if (!p) return; Object.assign(p, { failed: false }, v); if (view.said?.login && !view.panes.some(x => x.signedOut || x.loading)) view.said = null; paint(); });
 const started = ({ carry, ...s }) => { entered = true; myaHas = Boolean(s.myaHas); then = carry.then; Object.assign(asking, { ai: carry.ai, text: carry.text, to: new Set(carry.to) }); state ??= s; if (!state.source) state = s; if (!begin()) render(true); wish(); };

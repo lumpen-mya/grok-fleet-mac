@@ -1,6 +1,6 @@
-const { app, autoUpdater, BrowserWindow, WebContentsView, Menu, Notification, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell, utilityProcess } = require('electron');
+const { app, autoUpdater, BrowserWindow, WebContentsView, Menu, Notification, Tray, dialog, ipcMain, nativeImage, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell, utilityProcess } = require('electron');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { pathToFileURL } = require('node:url');
-const { keyStore } = require('./key.cjs'), { toJob } = require('./job.cjs'), { fromChrome, putIn, landed, HOME, say } = require('./chrome.cjs'), { remote, listen } = require('./remote.cjs'), { find, passingPlace, how: started, CMD } = require('./find.cjs'), { updates, atRest, cameBack } = require('./update.cjs'), { execFile, execFileSync, spawn } = require('node:child_process');
+const { keyStore } = require('./key.cjs'), { toJob } = require('./job.cjs'), { fromChrome, putIn, landed, HOME, say } = require('./chrome.cjs'), { remote, listen } = require('./remote.cjs'), { find, passingPlace, how: started, CMD } = require('./find.cjs'), { updates, atRest, cameBack } = require('./update.cjs'), { bar, again: reopens, wanted: wantsBar, MAC } = require('./bar.cjs'), { execFile, execFileSync, spawn } = require('node:child_process');
 
 const WIN = process.platform === 'win32', PC = WIN ? 'PC' : 'Mac';
 const QA = !app.isPackaged && process.env.GROK_FLEET_QA === '1'; // tests: the window stays hidden and nothing is opened outside
@@ -14,8 +14,15 @@ const FEED = app.isPackaged ? `${LINKS.site}${WIN ? 'releases-win.json' : 'relea
 protocol.registerSchemesAsPrivileged([{ scheme: 'fleet', privileges: { standard: true, secure: true } }]);
 const alone = app.requestSingleInstanceLock(); if (!alone) app.quit();
 const versions = () => path.join(app.getPath('userData'), 'update.json'), back = alone && !process.argv.includes('--self-test') ? cameBack(versions()) : null; // opened again by itself, with a new version
-let backstage = Boolean(back) && !WIN && !QA; if (backstage) app.setActivationPolicy('accessory'); // macOS brings what Squirrel opens to the front, but not an app of this kind. It is an ordinary one again as soon as its window is there
-const onStage = () => { if (backstage) { backstage = false; app.setActivationPolicy('regular'); } };
+const barFile = () => path.join(app.getPath('userData'), 'headless.json'), bare = alone && !process.argv.includes('--self-test') && wantsBar(barFile()), pretend = QA && process.env.FLEET_TEST_BAR ? require(process.env.FLEET_TEST_BAR) : null;
+// An app of the `accessory` kind has no Dock icon and is not brought to the front. One that runs without a window is of this kind for as long as none is open. So is one that Squirrel opened, which macOS would bring to the front; it is an ordinary one again as soon as its window is there.
+let backstage = Boolean(back) && !WIN && !QA || bare, kind = 'regular';
+const reopened = reopens({ active: () => app.isActive(), open: () => { if (!win && !quitting) summon(); } });
+const dress = k => { if (WIN || k === kind) return; kind = k; reopened.quiet(); pretend ? pretend.kind(k) : app.setActivationPolicy(k); };
+const stage = () => dress(backstage || (headless.on && !BrowserWindow.getAllWindows().some(w => w.out)) ? 'accessory' : 'regular'), onStage = () => { backstage = false; stage(); };
+const headless = bar({ file: barFile(), on: bare, Tray: pretend?.Tray ?? Tray, picture: f => (pretend ? f : nativeImage.createFromPath(f)), menu: m => (pretend ? m : Menu.buildFromTemplate(m)), look: () => ({ stopped, working: working(), small: small.on || !lacking() }), soon: () => push().catch(() => {}),
+  act: { open: () => bring(), small: () => bringSmall(), compose: () => bring({ compose: true }), settings: () => bring({ settings: true }), update: () => bring({ settings: true, update: true }), off: () => setHeadless(false).catch(e => dialog.showErrorBox('바꾸지 못했어요', e.message)), quit: () => app.quit() } });
+if (backstage) dress('accessory');
 
 let fresh = null, unlisten = null, win = null, key = null, who = null, watcher = null, sent = '', last = null, quitting = false;
 const views = new Map(); // machine id -> its Grok screen
@@ -46,7 +53,7 @@ const jobFile = name => path.join(ROOT, name, 'job.json');
 function run(name, more = {}) {
   if (runs.has(name) || stopped) return;
   const p = fork(), began = Date.now(); let end = null; p.on('spawn', () => { p.was = p.pid; });
-  quiet(name); runs.set(name, p); wrong.delete(name);
+  quiet(name); runs.set(name, p); wrong.delete(name); if (headless.on) tick(); // the next look may be a minute away
   p.postMessage(start({ role: 'run', file: jobFile(name), ...more }));
   p.on('message', m => { end = m; });
   p.on('exit', () => {
@@ -80,7 +87,7 @@ const unsent = n => !fs.existsSync(path.join(ROOT, n, 'state.json')) && Date.now
 const wanted = name => String(read(path.join(ROOT, name, 'state.json'))?.about?.ask ?? name).split('\n')[0].slice(0, 60);
 function tell(title, body) {
   if (win?.isFocused() || QA || !Notification.isSupported()) return;
-  const n = new Notification({ title, body }); n.on('click', () => { if (win) win.show(); else open(); }); n.show();
+  const n = new Notification({ title, body }); n.on('click', () => { if (headless.on) summon(); else if (win) win.show(); else open(); }); n.show();
 }
 let star = null;
 function finished(name) {
@@ -99,17 +106,22 @@ async function look() {
 function shape() { // what is known already, as the page takes it
   const update = fresh?.state() ?? null; if (stopped) return { source: null, update }; if (!who?.source || !last) return { source: null, broken: Boolean(who?.broken), update };
   const jobs = last.jobs.map(j => ({ ...j, pieces: j.pieces.map(p => p.note ? { ...p, note: soft(p.note) } : p), mine: fs.existsSync(jobFile(j.name)), working: j.working || runs.has(j.name), on: j.working || runs.has(j.name) ? read(jobFile(j.name))?.machines ?? [] : [], wrong: wrong.get(j.name) ?? null, next: later.has(j.name) }));
-  const shown = read(shownFile()); return { source: who.source, home: !(QA && process.env.FLEET_TEST_START === 'list'), shown: Array.isArray(shown) ? shown : [], update, star: Boolean(star?.due() && (QA || win?.isFocused())), machines: inOrder(last.machines).map(m => m.last?.wrong ? { ...m, last: { ...m.last, text: soft(m.last.text) } } : m).map(m => (small.on ? news(m) : m)), jobs: small.on ? jobs.map(j => (j.working ? { ...j, given: givenAt(j) } : j)) : jobs, limit: last.limit ?? null, refused: last.key === false, error: last.key === false ? null : last.error && '그록에서 기기 상태를 가져오지 못했어요. 잠시 뒤에 다시 확인할게요.' };
+  const shown = read(shownFile()); return { source: who.source, home: !(QA && process.env.FLEET_TEST_START === 'list'), shown: Array.isArray(shown) ? shown : [], headless: MAC ? headless.on : undefined, update, star: Boolean(star?.due() && (QA || win?.isFocused())), machines: inOrder(last.machines).map(m => m.last?.wrong ? { ...m, last: { ...m.last, text: soft(m.last.text) } } : m).map(m => (small.on ? news(m) : m)), jobs: small.on ? jobs.map(j => (j.working ? { ...j, given: givenAt(j) } : j)) : jobs, limit: last.limit ?? null, refused: last.key === false, error: last.key === false ? null : last.error && '그록에서 기기 상태를 가져오지 못했어요. 잠시 뒤에 다시 확인할게요.' };
+}
+// How many machines are at work: what the cloud said last, and what this app's own jobs say by now.
+function working() {
+  const on = new Set((who?.source && last?.machines || []).filter(m => m.now?.working || ['RUNNING', 'CREATING', 'WAITING_FOR_BACKGROUND_WORK'].includes(m.status)).map(m => m.id));
+  for (const n of runs.keys()) for (const x of read(path.join(ROOT, n, 'state.json'))?.shards ?? []) if (x.status === 'running' && x.machine) on.add(x.machine); return on.size;
 }
 let looking = null;
 async function push() {
   const s = stopped ? shape() : await (looking ??= look().finally(() => { looking = null; })), text = JSON.stringify(s);
   if (small.on && who && !stopped && (!s.source || s.refused || (!s.machines.length && !last.error))) { if (win) toBig(); else { small.on = false; keepSmall(); } return s; } // nothing to show small without a key or a machine
-  choices(); if (text !== sent && win && !win.isDestroyed()) { sent = text; win.webContents.send('state', s); }
+  choices(); headless.draw(); if (text !== sent && win && !win.isDestroyed()) { sent = text; win.webContents.send('state', s); }
   return s;
 }
 let clock = null;
-function tick() { clearTimeout(clock); clock = setTimeout(async () => { if (win && !win.isDestroyed() && (win.isVisible() || QA) && !win.isMinimized()) await push().catch(() => {}); tick(); }, runs.size || last?.machines?.some(m => m.status === 'RUNNING') ? 5000 : 20_000); clock.unref?.(); }
+function tick() { clearTimeout(clock); clock = setTimeout(async () => { if (headless.on || (win && !win.isDestroyed() && (win.isVisible() || QA) && !win.isMinimized())) await push().catch(() => {}); tick(); }, runs.size || (headless.on && working()) || last?.machines?.some(m => m.status === 'RUNNING') ? 5000 : headless.on && !win ? 60_000 : 20_000); clock.unref?.(); }
 
 // ---------- the machine's own screen ----------
 // A real browser view, apart from the app: its own sign-in, no access to the app, and nothing granted to it.
@@ -265,6 +277,7 @@ const OPS = {
   trash: async n => { job(n); if (runs.has(n)) throw new Error('일하는 중에는 지울 수 없어요. 먼저 멈춰 주세요.'); if (await sure('이 기록을 휴지통으로 옮길까요?', '시킨 말과 답, 받은 파일이 함께 옮겨져요.', '휴지통으로 옮기기')) { quiet(n); wrong.delete(n); await shell.trashItem(path.join(ROOT, n)); await push(); } },
   answers: n => ask('answers', job(n)),
   reveal: n => { const d = path.join(ROOT, job(n), 'out'); if (!fs.existsSync(d)) throw new Error('아직 받은 파일이 없어요.'); if (!QA) shell.openPath(d); },
+  headless: yes => setHeadless(yes === true),
   login: () => (WIN ? claudeWindow() : ask('login')), stopLogin: () => ask('stopLogin'),
   secret: (ai, v) => { if (!['claude', 'gemini'].includes(ai)) throw new Error('넣을 수 없는 값이에요.'); if (ai === 'claude') signing = 0; return ask('secret', [ai, v]); },
   open: openViews, place,
@@ -291,11 +304,11 @@ ipcMain.handle('fleet', async (e, op, ...a) => {
 
 // ---------- new versions ----------
 function watchVersions() {
-  if (!FEED) return;
+  if (!FEED) return; let had = false; // a window, before it tried to open itself again
   const squirrel = QA ? require(process.env.FLEET_TEST_SQUIRREL) : WIN ? require('./win-update.cjs').winUpdater({ dir: path.join(app.getPath('userData'), 'update'), fetch: (u, o) => net.fetch(u, o), quit: () => app.quit() }) : autoUpdater;
   squirrel.on('error', () => fresh.slipped()); // one that comes while it is put in; the others are heard where it is fetched
   fresh = updates({ version: (QA && process.env.FLEET_TEST_VERSION) || app.getVersion(), feed: FEED, file: versions(), squirrel, can: fits, online: () => QA || net.isOnline(), rest: resting, hold, changed: () => { gate(); push().catch(() => {}); },
-    note: () => ({ closed: !win, low: Boolean(win?.isMinimized()), show: side }), bye: yes => { quitting = yes; if (!yes && !win) open({ behind: true }); },
+    note: () => ({ closed: !win, low: Boolean(win?.isMinimized()), show: side }), bye: yes => { quitting = yes; if (yes) had = Boolean(win); else if (!win && (had || !headless.on)) open({ behind: true }); },
     get: async url => { const r = await net.fetch(url, { credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10_000) }); if (!r.ok) throw new Error(r.status); return r.text(); }, // nothing about this Mac or the person goes along
     found: n => tell('Grok Fleet 새 버전이 나왔어요', `설정의 ‘업데이트’에서 ${n.version} 버전을 받을 수 있어요.`) });
   gate(); setTimeout(() => fresh.daily(), QA || stopped ? 0 : 10_000).unref?.(); setInterval(() => fresh.daily(), 60 * MINUTE).unref?.(); // looked at every hour, so a Mac that sleeps a lot still gets its one look a day
@@ -328,7 +341,7 @@ function gate() {
     for (const end of mcp.calls) end(); place([]); for (const w of BrowserWindow.getAllWindows()) if (w !== win && !leaving.has(w)) w.close(); for (const n of [...later.keys()]) quiet(n); halting = Promise.all([...runs.values()].map(p => p.stopNow()));
     if (win && small.on) { if (!WIN) { win.setWindowButtonVisibility(true); win.setWindowButtonPosition(LIGHTS); } fit(WIDE, tall()); appear(win); }
   } else Promise.resolve(halting).then(() => { if (!stopped && who?.source) pickUp(); push().catch(() => {}); });
-  if (offered) choices();
+  if (offered) choices(); headless.draw();
 }
 
 // ---------- window ----------
@@ -344,8 +357,8 @@ if (WIN) nativeTheme.on('updated', () => { if (win && !win.isDestroyed() && !sma
 const page = () => ({ preload: path.join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: !QA });
 let aside = process.argv.includes('--behind'); // only the first window is opened behind by that
 const leaving = new Set(); // windows that wait for the next one to be seen, so there is never a moment without any
-function open({ behind = false } = {}) {
-  const w = win = small.on ? smallWindow() : bigWindow(); w.behind = behind;
+function open({ behind = false, front = false } = {}) {
+  const w = win = small.on ? smallWindow() : bigWindow(); w.behind = behind; w.front = front; if (headless.on) tick();
   w.on('focus', () => { push().catch(() => {}); }); for (const e of ['query-session-end', 'session-end']) w.on(e, () => { down = Date.now(); }); // Windows says it to its windows
   w.on('closed', () => { if (win !== w) return; win = null; closeViews(); sent = ''; }); // one that was replaced has nothing left to clear
   w.webContents.on('will-navigate', e => e.preventDefault()); w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -355,8 +368,21 @@ function open({ behind = false } = {}) {
 }
 function appear(w) {
   if (!w || w.out || w.isDestroyed()) return; w.out = true;
-  if (!QA) { if (w.behind) { if (back?.low && aside) w.minimize(); else { w.showInactive(); if (!WIN && (backstage || !app.isActive())) w.blur(); } } else if (WIN) aside ? (small.on ? w.showInactive() : w.minimize()) : w.show(); else app.isActive() ? w.show() : w.showInactive(); } // opened behind another app, it stays behind; showInactive() alone lays it over that app's windows, and blur() puts it below them
+  if (!QA) { if (w.behind) { if (back?.low && aside) w.minimize(); else { w.showInactive(); if (!WIN && (backstage || !app.isActive())) w.blur(); } } else if (w.front) { stage(); w.show(); app.focus({ steal: true }); } else if (WIN) aside ? (small.on ? w.showInactive() : w.minimize()) : w.show(); else app.isActive() ? w.show() : w.showInactive(); } // opened behind another app, it stays behind; showInactive() alone lays it over that app's windows, and blur() puts it below them
   onStage(); aside = false; for (const old of leaving) if (!old.isDestroyed()) old.destroy(); leaving.clear();
+}
+// Asked for from the menu bar or by starting the app again: in front of everything, which an app without a Dock icon has to ask for.
+function summon() {
+  if (!win) return open({ front: headless.on }); if (headless.on && !win.out) { win.front = true; return; } if (QA) return;
+  if (win.isMinimized()) win.restore(); win.show(); win.focus(); if (headless.on) app.focus({ steal: true });
+}
+function bring(then = null) { // the usual window, and what it does first
+  if (small.on && !stopped) return toBig({ then, front: true }); if (win && then) win.webContents.send('view', then); else if (then) after = then; summon();
+}
+function bringSmall() { if (small.on) return summon(); if (!win) return toSmall(null, true); if (!QA) app.focus({ steal: true }); win.webContents.send('view', { small: true }); }
+async function setHeadless(yes) { // not waiting for the cloud: the switch is there at once
+  if (!MAC) throw new Error('Mac에서만 쓸 수 있어요.'); try { headless.set(yes); } catch { throw new Error('바꾼 설정을 저장하지 못했어요. 다시 눌러 주세요.'); }
+  stage(); push().catch(() => {});
 }
 function bigWindow() {
   const w = new BrowserWindow({ ...where(), minWidth: 420, minHeight: 480, show: false, title: 'Grok Fleet', titleBarStyle: 'hidden', ...(WIN ? { titleBarOverlay: buttons() } : { trafficLightPosition: { x: 18, y: 18 } }), backgroundColor: nativeTheme.shouldUseDarkColors ? '#0d0e19' : '#f2f3f8', webPreferences: page() });
@@ -381,14 +407,14 @@ const givenAt = j => { try { return Math.max(redone.get(j.name) ?? 0, fs.statSyn
 const blank = () => ({ ai: 'grok', text: '', to: [], pick: null, aim: null }); let draft = blank(), after = null; // after: what the next page does first
 const written = d => ({ ...(['grok', 'claude', 'codex', 'command'].includes(d?.ai) && { ai: d.ai }), ...(typeof d?.text === 'string' && { text: d.text.slice(0, 100_000) }), ...(Array.isArray(d?.to) && { to: d.to.filter(m => MACHINE.test(m)).slice(0, 50) }), ...Object.fromEntries(['pick', 'aim'].filter(k => d?.[k] === null || MACHINE.test(d?.[k])).map(k => [k, d[k]])) });
 const lacking = () => (!who?.source || last?.key === false ? '먼저 키를 넣어 주세요.' : !last?.machines.length ? '쓸 기기를 먼저 골라 주세요.' : null);
-function toSmall(d) {
+function toSmall(d, front = false) {
   if (small.on) return; const no = lacking(); if (no) throw new Error(no);
-  draft = { ...blank(), ...written(d) }; known = ended(); swap(true);
+  draft = { ...blank(), ...written(d) }; known = ended(); swap(true, { front });
 }
-function toBig({ then = null, behind = false } = {}) { if (!small.on) return; if (draft.text && draft.aim) draft.to = [draft.aim]; after = then; swap(false, behind); } // words meant for one machine do not become words for all
-function swap(on, behind) { // the new window first: Windows ends the app when there is none
+function toBig({ then = null, behind = false, front = false } = {}) { if (!small.on) return; if (draft.text && draft.aim) draft.to = [draft.aim]; after = then; swap(false, { behind, front }); } // words meant for one machine do not become words for all
+function swap(on, how) { // the new window first: Windows ends the app when there is none
   const old = win; closeViews(); old?.keep?.(); small.on = on; if (on && !(small.at && onScreen(small.at))) small.at = corner(old); keepSmall();
-  if (old) leaving.add(old); sent = last ? JSON.stringify(shape()) : ''; open({ behind }); choices();
+  if (old) leaving.add(old); sent = last ? JSON.stringify(shape()) : ''; open(how); choices();
 }
 function corner(big) { const b = big?.getBounds() ?? read(boundsFile()), { workArea: a } = b?.width && Number.isFinite(b.x) ? screen.getDisplayMatching(b) : screen.getPrimaryDisplay(), height = 200; return { x: a.x + a.width - EDGE - WIDE, y: a.y + a.height - EDGE - height, width: WIDE, height }; }
 // The edge nearer to the screen's edge stays where it is, and nothing grows over it.
@@ -417,9 +443,9 @@ function menu() {
     { label: '윈도우', submenu: [mode, { type: 'separator' }, { role: 'minimize', label: '최소화' }, { role: 'zoom', label: '확대/축소' }, { role: 'togglefullscreen', label: '전체 화면' }, { role: 'close', label: '닫기' }] },
   ]));
 }
-app.on('second-instance', (_, argv) => { if (argv.includes('--behind')) return; if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } else open(); });
-app.on('activate', () => { if (app.isReady() && !win) open(); });
-app.on('window-all-closed', () => { if (WIN) app.quit(); }); // on a Mac the app stays, so jobs keep being collected, and the menu quits it. On Windows closed means closed: the machines go on, and it catches up when it opens again
+app.on('second-instance', (_, argv) => { if (!argv.includes('--behind')) summon(); });
+app.on('activate', () => { if (!WIN && !QA && kind === 'accessory') app.setActivationPolicy(kind); if (app.isReady() && !win) reopened.came(); }); // `open -g` gives an app its Dock icon back
+app.on('window-all-closed', () => { if (WIN) app.quit(); else stage(); }); // on a Mac the app stays, so jobs keep being collected, and the menu quits it. On Windows closed means closed: the machines go on, and it catches up when it opens again
 app.on('will-quit', () => fresh?.quit({ leaving: goingDown() })); // put in once the app is gone, which then stays closed
 app.on('before-quit', () => { quitting = true; if (small.at) keepSmall(); for (const [n, p] of runs) { p.kill(); if (WIN) letGo(n, p.was); } watcher?.stop(); key?.close(); unlisten?.(); });
 // Windows shows notices only from an app whose Start menu entry carries the app's own name for itself.
@@ -435,7 +461,8 @@ app.whenReady().then(async () => {
   }
   if (QA) app.dock?.hide();
   if (WIN) nameShortcut();
-  if (await settleIn()) return; // it opens again from there
+  const called = !QA && !WIN && app.isActive(); // started by a person, not behind something else
+  if (!bare && await settleIn()) return; // it opens again from there
   powerMonitor.on('shutdown', () => { down = Date.now(); }); // on a Mac, also when the person logs out
   powerMonitor.on('resume', () => { for (const n of [...later.keys()]) again(n, 5000); setTimeout(() => fresh?.daily(), 15_000); }); // the line was down because the Mac slept
   const ui = path.join(__dirname, 'ui');
@@ -446,10 +473,12 @@ app.whenReady().then(async () => {
   });
   key = keyStore({ dir: app.getPath('userData'), root: ROOT, safe: safeStorage, ...(QA && { mya: process.env.GROK_FLEET_MYA || '/nonexistent' }) });
   key.onLost = () => { if (!quitting && who?.source === 'mya') setTimeout(() => connect().catch(() => {}), 1000); };
-  star = stars({ file: path.join(app.getPath('userData'), 'star.json') }); watchVersions(); readSmall(); menu();
+  star = stars({ file: path.join(app.getPath('userData'), 'star.json') }); watchVersions(); readSmall(); menu(); headless.show();
   if (back) { aside = true; if (!small.on) { const show = back.show.filter(m => MACHINE.test(m)).slice(0, MOST); after = show.length ? { show, quiet: true } : { list: true }; } } // as it was before it opened itself again
-  if (back?.closed) setTimeout(onStage, 3000); else open({ behind: Boolean(back) && !WIN }); await connect(); tick();
+  const unseen = back ? back.closed : bare; if (!unseen) open({ behind: Boolean(back) && !WIN }); else if (bare) onStage(); else setTimeout(onStage, 3000);
+  reopened.quiet(); await connect(); tick();
   // Another AI at work here is work too, and a stopped app has one answer for all of them.
   const heard = tools => Object.fromEntries(Object.entries(tools).map(([k, f]) => [k, async a => { if (stopped) throw new Error(OLD); let end; const cut = new Promise((_, no) => { end = () => no(new Error(OLD)); }); mcp.calls.add(end); try { return await Promise.race([f(a), cut]); } finally { mcp.calls.delete(end); mcp.at = Date.now(); } }]));
   unlisten = listen(app.getPath('userData'), heard(remote({ root: ROOT, look, run: f => OPS.run(f), stop: halt, retry: n => OPS.retry(n), answers: n => ask('answers', n), show: showFor, state: n => (NAME.test(n) ? read(path.join(ROOT, n, 'state.json')) : null), wrong: n => (later.has(n) ? null : wrong.get(n)), busy: n => runs.has(n) })));
+  if (bare && !back && !stopped && !win && (!who?.source || last?.key === false || !(await ask('saved').catch(() => [0])).length) && !win) open({ front: called }); // nothing useful without one: no key yet, or no machine chosen
 });

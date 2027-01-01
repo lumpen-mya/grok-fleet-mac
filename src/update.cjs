@@ -23,20 +23,21 @@ function cameBack(file, now = Date.now()) {
 }
 // can: may it be put in where the app is; rest: is the app at rest; note: what to come back to; bye: the app is about to go (or not after all); hold: keep a fetched version from being put in while the computer shuts down.
 function updates({ version, feed, file, get, squirrel, found = () => {}, changed = () => {}, now = Date.now, late = LATE, can = () => true, online = () => true, rest = async () => false, note = () => ({}), bye = () => {}, hold = () => {} }) {
-  let step = null, told = false, fetching = null, looking = null, failed = null, going = null, first = true, saved = load(file);
+  let step = null, told = false, fetching = null, looking = null, busy = false, failed = null, going = null, first = true, saved = load(file);
   const keep = more => { saved = { ...saved, ...more }; try { fs.writeFileSync(file, JSON.stringify(saved)); return true; } catch { return false; } };
   let next = typeof saved.next?.version === 'string' && newer(saved.next.version, version) ? { version: saved.next.version, notes: String(saved.next.notes ?? '') } : null; // known before the app was closed
   if (saved.put && !newer(saved.put.version, version)) keep({ put: null, tries: null, did: saved.put.self ? { version, notes: saved.put.version === version ? String(saved.put.notes ?? '') : '' } : null });
   const stop = () => { const m = saved.minimum; return typeof m?.version === 'string' && newer(m.version, version) ? { version: m.version, why: plain(m.why) || WHY } : null; };
-  const state = () => ({ version, next, step, stop: stop(), failed, going: Boolean(going), told: Boolean(next) && saved.told === next.version, did: saved.did?.version === version ? saved.did : null });
+  // The newest version in the list at the last look that worked, and when that was. A file from 0.1.15 does not name it: then it is the one that waited, or this one. The app may be newer than that by now.
+  const looked = () => { if (!Number.isFinite(saved.at)) return null; const v = [saved.newest, saved.next?.version, version].find(v => typeof v === 'string' && parts(v)); return { version: newer(version, v) ? version : v, at: saved.at }; };
+  const state = () => ({ version, next, step, looked: looked(), looking: busy, stop: stop(), failed, going: Boolean(going), told: Boolean(next) && saved.told === next.version, did: saved.did?.version === version ? saved.did : null });
   // How often this version was tried by itself, over restarts.
   const tries = k => (saved.tries?.version === next?.version ? Number(saved.tries?.[k]) || 0 : 0), again = (k, more) => keep({ tries: { version: next.version, fetch: tries('fetch'), put: tries('put'), [k]: tries(k) + 1 }, ...more });
   const spent = () => tries('fetch') >= FETCHES || tries('put') >= PUTS;
   const check = () => (looking ??= (async () => {
-    let n, low; try { const text = await get(feed); n = newest(text, feed); low = lowest(text); } catch { throw new Error('새 버전이 있는지 확인하지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.'); }
-    if (!step) next = newer(n.version, version) ? n : null; keep({ at: now(), minimum: low, next }); changed(); if (stop()) auto(); return state();
+    let n, low; busy = true; changed(); try { const text = await get(feed); n = newest(text, feed); low = lowest(text); } catch { busy = false; changed(); throw new Error('새 버전이 있는지 확인하지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.'); }
+    busy = false; if (!step) next = newer(n.version, version) ? n : null; keep({ at: now(), minimum: low, next, newest: n.version }); changed(); if (stop()) auto(); return state();
   })().finally(() => { looking = null; }));
-  const look = async () => (step ? state() : check());
   async function daily() { // asked every hour. Quiet: when the look fails, the next hour tries again. A stopped app looks every time, so it is let in again soon
     if (stop() || Math.abs(now() - (saved.at ?? 0)) >= (first ? START : DAY)) try { await check(); } catch { return; }
     first = false; auto();
@@ -71,6 +72,6 @@ function updates({ version, feed, file, get, squirrel, found = () => {}, changed
     if (step !== 'ready' || going) return; if (leaving) return hold(); if (spent()) return;
     if (again('put', { put: self(), back: null })) try { squirrel.installOnQuit?.(); } catch {} // a Mac's Squirrel does it without being asked
   }
-  return { state, look, daily, take, apply, idle, quit, slipped, seen: () => { keep({ did: null }); changed(); } };
+  return { state, look: check, daily, take, apply, idle, quit, slipped, seen: () => { keep({ did: null }); changed(); } };
 }
 module.exports = { updates, newest, newer, lowest, atRest, cameBack };

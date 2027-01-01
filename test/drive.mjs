@@ -67,10 +67,10 @@ export async function chrome(dir, { login = true } = {}) {
 
 // Windows has no polite signal to end a program: the app's window is closed instead, the way a person does it.
 const leave = async port => { const at = (await fetch(`http://127.0.0.1:${port}/json`).then(r => r.json())).find(x => x.url.startsWith('fleet://')), w = new WebSocket(at.webSocketDebuggerUrl); await new Promise((ok, no) => { w.onopen = ok; w.onerror = no; }); w.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: 'window.close()', userGesture: true } })); };
-export async function launch(t, { dir, base, env = {} }) {
+export async function launch(t, { dir, base, env = {}, window = true }) { // window: false when it starts without one; again() goes to the one that is opened later
   const data = path.join(dir, 'app'), root = path.join(dir, 'fleet'); fs.mkdirSync(data, { recursive: true }); fs.rmSync(path.join(data, 'DevToolsActivePort'), { force: true });
   const clean = { ...process.env }; for (const k of Object.keys(clean)) if (/^(GROK_|ELECTRON_RUN)/.test(k)) delete clean[k];
-  const p = spawn(electron, ['.', `--user-data-dir=${data}`, '--use-mock-keychain', '--mute-audio', '--remote-debugging-port=0'], { cwd: path.join(import.meta.dirname, '..'), env: { ...clean, GROK_FLEET_QA: '1', GROK_FLEET_HOME: root, GROK_BUILD_BASE_URL: base, GROK_FLEET_POLL_MS: '200', FLEET_TEST_WEB: 'http://127.0.0.1:9/agents', FLEET_TEST_START: 'list', ...env } });
+  const p = spawn(electron, ['.', `--user-data-dir=${data}`, '--use-mock-keychain', '--mute-audio', '--remote-debugging-port=0'], { cwd: path.join(import.meta.dirname, '..'), env: { ...clean, GROK_FLEET_QA: '1', GROK_FLEET_HOME: root, GROK_BUILD_BASE_URL: base, GROK_FLEET_POLL_MS: '200', FLEET_TEST_WEB: 'http://127.0.0.1:9/agents', FLEET_TEST_START: 'list', FLEET_TEST_BAR: path.join(import.meta.dirname, 'bar.cjs'), FLEET_TEST_BAR_AT: path.join(dir, 'bar'), ...env } });
   let port, log = ''; for (const s of [p.stdout, p.stderr]) s.on('data', d => { log += d; });
   const gone = new Promise(r => p.on('exit', r)), quit = async () => { if (WIN && port) await leave(port).catch(() => {}); else p.kill('SIGTERM'); await Promise.race([gone, wait(5000).then(() => p.kill('SIGKILL'))]); };
   t?.after(quit);
@@ -85,7 +85,7 @@ export async function launch(t, { dir, base, env = {} }) {
     ws.onmessage = ({ data: d }) => { const m = JSON.parse(d); if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text); if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') errors.push(m.params.entry.text); asked.get(m.id)?.(m); asked.delete(m.id); };
     await cdp('Runtime.enable'); await cdp('Log.enable');
   };
-  await again();
+  if (window) await again();
   const js = async code => { const r = await cdp('Runtime.evaluate', { expression: `(async () => { ${code} })()`, awaitPromise: true, returnByValue: true, userGesture: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? 'page error'); return r.result.value; };
   const text = () => js("return document.body?.innerText ?? ''"), says = async (what, ms = 15_000) => { for (const end = Date.now() + ms; Date.now() < end; await wait(80)) if ((typeof what === 'string' ? (await text()).includes(what) : what.test(await text()))) return; throw new Error(`화면에 「${what}」가 나오지 않음\n---\n${await text()}\n${log.slice(-600)}`); };
   const press = async label => { for (let i = 0; i < 60; i++) { if (await js(`const b = [...document.querySelectorAll('dialog[open] button, dialog[open] summary')].concat(document.querySelector('dialog[open]') ? [] : [...document.querySelectorAll('button, summary')]).find(b => !b.disabled && b.offsetParent && b.innerText.trim().includes(${JSON.stringify(label)})); if (!b) return false; b.click(); return true;`)) return; await wait(80); } throw new Error(`「${label}」 버튼이 없음\n${await text()}`); };
@@ -95,7 +95,9 @@ export async function launch(t, { dir, base, env = {} }) {
     const all = (await fetch(`http://127.0.0.1:${port}/json`).then(r => r.json())).filter(x => x.type === 'page' && !x.url.startsWith('fleet://'));
     return Promise.all(all.map(x => new Promise((ok, no) => { const w = new WebSocket(x.webSocketDebuggerUrl); w.onerror = no; w.onopen = () => w.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: 'JSON.stringify([location.pathname, innerWidth, innerHeight, document.visibilityState])', returnByValue: true } })); w.onmessage = ({ data }) => { const [url, width, height, seen] = JSON.parse(JSON.parse(data).result.result.value); w.close(); ok({ url, width, height, seen: seen === 'visible' }); }; })));
   };
-  return { screens, again, js, text, says, press, fill, shot, cdp, quit, errors, root, data, p, log: () => log };
+  const pages = async () => (await fetch(`http://127.0.0.1:${port}/json`).then(r => r.json())).filter(x => x.url.startsWith('fleet://')).length;
+  const bar = async what => { const f = path.join(dir, 'bar'); fs.rmSync(`${f}.done`, { force: true }); fs.writeFileSync(`${f}.tmp2`, what ?? 'look'); fs.renameSync(`${f}.tmp2`, `${f}.ask`); for (let i = 0; i < 200; i++) { await wait(40); try { return JSON.parse(fs.readFileSync(`${f}.done`, 'utf8')); } catch {} } throw new Error(`no answer from the menu bar\n${log.slice(-600)}`); }; // test/bar.cjs, inside the app
+  return { pages, bar, screens, again, js, text, says, press, fill, shot, cdp, quit, errors, root, data, p, log: () => log };
 }
 export async function ready(t, app, machines = 2) { // through the first-start pages
   await app.says('Grok 키를 넣어 주세요'); await app.fill('input[type=password]', GOOD); await app.press('다음'); await app.says('쓸 기기를 골라 주세요'); await app.says('Run uname -a (1)');

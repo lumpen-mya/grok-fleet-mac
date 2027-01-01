@@ -1,7 +1,7 @@
 {
   "name": "grok-fleet-app",
   "productName": "Grok Fleet",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "description": "여러 그록 클라우드 기기를 한곳에서 관리하는 앱",
   "private": true,
   "license": "GPL-3.0-only",
@@ -9,7 +9,7 @@
   "scripts": {
     "engine": "node scripts/engine.mjs",
     "start": "npm run engine && electron .",
-    "test": "npm run engine && node scripts/native.mjs test && node --test --test-force-exit --test-timeout=60000 test/*.test.mjs",
+    "test": "npm run engine && node scripts/native.mjs test && node --test --test-force-exit --test-concurrency=2 --test-timeout=60000 test/*.test.mjs",
     "pack": "npm run engine && node scripts/pack.mjs",
     "pack-win": "npm run engine && node scripts/pack-win.mjs"
   },
