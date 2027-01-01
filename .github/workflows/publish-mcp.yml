@@ -1,0 +1,32 @@
+# Puts mcpb/server.json into the official MCP registry. Started by hand only. It holds no secret: GitHub itself vouches for this repository.
+# First put the packed file up as the release asset that server.json names.
+name: Publish to the MCP registry
+on: workflow_dispatch
+permissions: {}
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.68
+    steps:
+      - uses: actions/checkout@v5
+      - name: The file in the release is the one server.json names
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error --output connector.mcpb "$(jq -r '.packages[0].identifier' mcpb/server.json)"
+          echo "$(jq -r '.packages[0].fileSha256' mcpb/server.json)  connector.mcpb" | sha256sum --check
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Get mcp-publisher and check its signature
+        run: |
+          set -euo pipefail
+          f=mcp-publisher_linux_amd64.tar.gz; u="https://github.com/modelcontextprotocol/registry/releases/download/$MCP_PUBLISHER_VERSION"
+          curl --fail --location --silent --show-error --remote-name "$u/$f"; curl --fail --location --silent --show-error --remote-name "$u/$f.sigstore.json"
+          cosign verify-blob --bundle "$f.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/$MCP_PUBLISHER_VERSION" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com "$f"
+          tar xzf "$f" mcp-publisher
+      - run: ./mcp-publisher login github-oidc
+      - run: ./mcp-publisher publish mcpb/server.json

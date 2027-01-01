@@ -11,7 +11,8 @@
     "start": "npm run engine && electron .",
     "test": "npm run engine && node scripts/native.mjs test && node --test --test-force-exit --test-concurrency=2 --test-timeout=60000 test/*.test.mjs",
     "pack": "npm run engine && node scripts/pack.mjs",
-    "pack-win": "npm run engine && node scripts/pack-win.mjs"
+    "pack-win": "npm run engine && node scripts/pack-win.mjs",
+    "mcpb": "node scripts/mcpb.mjs"
   },
   "devDependencies": {
     "@electron/fuses": "2.1.3",

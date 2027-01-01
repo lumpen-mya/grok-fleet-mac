@@ -1,0 +1,23 @@
+{
+  "manifest_version": "0.3",
+  "name": "grok-fleet",
+  "display_name": "Grok Fleet",
+  "version": "1.0.0",
+  "description": "Run shell commands, or Grok, Claude and Codex tasks, on your own Grok cloud machines.",
+  "long_description": "Hand work from this chat to the cloud machines in your Grok plan: up to 8 at once, macOS, Linux and Windows. Give each machine its own job, or split one job over several. Jobs keep running when your laptop is closed, and the answers come back here.\n\nThis connects to the Grok Fleet app on your computer (free and open source, for Apple Silicon Macs and 64-bit Windows). Get it at https://fleet.lumpen.fyi and open it once. It needs a Grok Premium plan or higher. Your key stays in the app and never passes through this extension.\n\nEach job takes 1-4 minutes to get ready, so short work is faster on your own computer.",
+  "author": { "name": "lumpen-mya", "url": "https://github.com/lumpen-mya" },
+  "repository": { "type": "git", "url": "https://github.com/lumpen-mya/grok-fleet-mac.git" },
+  "homepage": "https://fleet.lumpen.fyi",
+  "documentation": "https://fleet.lumpen.fyi/guide/claude-code-codex-mcp",
+  "support": "https://github.com/lumpen-mya/grok-fleet-mac/issues",
+  "icon": "icon.png",
+  "server": {
+    "type": "node",
+    "entry_point": "server/server.mjs",
+    "mcp_config": { "command": "node", "args": ["${__dirname}/server/server.mjs"] }
+  },
+  "tools": [],
+  "keywords": ["grok", "cloud machines", "remote", "macos", "linux", "windows", "builds", "tests"],
+  "license": "GPL-3.0-only",
+  "compatibility": { "platforms": ["darwin", "win32"], "runtimes": { "node": ">=18.0.0" } }
+}

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.lumpen-mya/grok-fleet",
+  "title": "Grok Fleet",
+  "description": "Run shell commands, or Grok, Claude and Codex tasks, on your own Grok cloud machines.",
+  "version": "1.0.0",
+  "websiteUrl": "https://fleet.lumpen.fyi",
+  "repository": {
+    "url": "https://github.com/lumpen-mya/grok-fleet-mac",
+    "source": "github",
+    "id": "1517632602"
+  },
+  "icons": [
+    {
+      "src": "https://fleet.lumpen.fyi/icon.png",
+      "mimeType": "image/png"
+    }
+  ],
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/lumpen-mya/grok-fleet-mac/releases/download/mcp-v1.0.0/grok-fleet-mcp.mcpb",
+      "fileSha256": "49dc294cdccbe30f6b799416c110227ea7d6e6aff3badb53a5ee6dbfe39ab657",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
